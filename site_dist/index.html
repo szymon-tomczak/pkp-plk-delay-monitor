@@ -5,51 +5,85 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';"
   >
-  <title>Monitor opóźnień kolejowych — niezależny projekt</title>
+  <title>Tablica opóźnień kolejowych — niezależny monitor</title>
   <link rel="stylesheet" href="./styles.css">
   <script src="./app.js" defer></script>
 </head>
 <body>
-  <div id="top-banner" class="top-banner" data-mode="demo" role="region" aria-label="Status danych i zastrzeżenie">
-    <div class="container top-banner__inner">
-      <div class="top-banner__status">
-        <span id="mode-badge" class="badge badge--demo">ŁADOWANIE…</span>
-        <div class="top-banner__meta">
-          <span class="meta-chip">
-            <span class="meta-chip__label">Aktualizacja:</span>
-            <strong id="updated-at">—</strong>
-          </span>
-          <span class="meta-chip">
-            <span class="meta-chip__label">Dzień operacyjny:</span>
-            <strong id="operating-date">—</strong>
-          </span>
-        </div>
+  <div id="top-banner" class="status-strip" data-mode="demo" role="region" aria-label="Status danych monitora">
+    <div class="container status-strip__inner">
+      <div class="status-strip__left">
+        <span id="mode-badge" class="led-badge led-badge--demo">ŁADOWANIE…</span>
+        <span id="mode-note" class="status-strip__note">Oczekiwanie na plik stats.json…</span>
       </div>
-      <div class="top-banner__notes">
-        <span id="mode-note" class="top-banner__mode-note"></span>
-        <span class="top-banner__disclaimer">
-          Prywatny, niezależny projekt edukacyjno-informacyjny — niepowiązany z PKP Intercity, PKP PLK ani grupą PKP.
+      <div class="status-strip__right">
+        <span class="meta-cell">
+          <span class="meta-cell__label">DZIEŃ OPERACYJNY</span>
+          <strong id="operating-date" class="meta-cell__value">—</strong>
         </span>
+        <span class="meta-cell">
+          <span class="meta-cell__label">AKTUALIZACJA</span>
+          <strong id="updated-at" class="meta-cell__value">—</strong>
+        </span>
+        <button id="reload-btn" class="btn btn--board" type="button">
+          Odśwież
+        </button>
       </div>
     </div>
   </div>
 
-  <header class="page-header">
-    <div class="container page-header__inner">
-      <div class="page-header__title-group">
-        <p class="eyebrow">Niezależny projekt edukacyjno-informacyjny · Publikacja dzienna</p>
-        <h1>Monitor opóźnień kolejowych</h1>
-        <p id="monitored-scope" class="page-header__lead">
-          Monitorowany obszar: Małopolska, Podkarpacie (w tym kierunek Kraków–Krosno) oraz węzeł Warszawa Zachodnia — wszyscy przewoźnicy: IC, REGIO, KMŁ i inni.
+  <header class="board-hero">
+    <div class="container board-hero__grid">
+      <div class="board-hero__info">
+        <p class="board-kicker">TABLICA MONITORA KOLEJOWEGO · PUBLIKACJA DZIENNA</p>
+        <h1 class="board-title">Monitor opóźnień kolejowych</h1>
+
+        <div class="scope-box" aria-label="Monitorowany rejon i przewoźnicy">
+          <div class="scope-box__row">
+            <span class="scope-box__label">MONITOROWANY REJON</span>
+            <p id="monitored-scope" class="scope-box__text">
+              Małopolska, Podkarpacie (w tym kierunek Kraków–Krosno z odcinkiem ZKA do Zagórza) oraz węzeł Warszawa Zachodnia — wszyscy przewoźnicy: IC, REGIO, KMŁ i inni.
+            </p>
+          </div>
+          <div class="scope-box__tags">
+            <span class="corridor-tag">Kraków – Tarnów – Jasło – Krosno</span>
+            <span class="corridor-tag corridor-tag--zka">ZKA: Krosno → Zagórz</span>
+            <span class="corridor-tag">Rzeszów Główny</span>
+            <span class="corridor-tag">Warszawa Zachodnia</span>
+          </div>
+          <div class="scope-box__carriers" aria-label="Monitorowani przewoźnicy">
+            <span class="scope-box__carriers-label">Przewoźnicy w monitorze:</span>
+            <span class="carrier-badge carrier-badge--ic">IC</span>
+            <span class="carrier-badge carrier-badge--pr">PR / REGIO</span>
+            <span class="carrier-badge carrier-badge--kml">KMŁ</span>
+            <span class="carrier-badge carrier-badge--reg">KM / SKM / inni</span>
+          </div>
+        </div>
+      </div>
+
+      <aside class="corner-map-card" aria-labelledby="map-heading">
+        <div class="corner-map-card__head">
+          <div>
+            <span class="corner-map-card__kicker">SCHEMAT SIECI</span>
+            <h2 id="map-heading" class="corner-map-card__title">Monitorowane węzły i aktywność</h2>
+          </div>
+          <button id="map-reset-btn" class="btn btn--ghost btn--xs" type="button" hidden>
+            Wszystkie stacje
+          </button>
+        </div>
+        <div id="network-map" class="corner-map-card__canvas" aria-live="polite"></div>
+        <div class="corner-map-card__legend" aria-label="Legenda mapy">
+          <span class="map-legend-item"><span class="map-dot map-dot--good"></span>W normie</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--warn"></span>Opóźnione</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--bad"></span>Odwołane</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--zka"></span>Odcinek ZKA</span>
+        </div>
+        <p id="map-caption" class="corner-map-card__caption">
+          Pozycje orientacyjne na podstawie ostatnich zapisów na stacjach pomiarowych. Kliknij węzeł, aby filtrować tablicę.
         </p>
-      </div>
-      <div class="page-header__actions">
-        <button id="reload-btn" class="btn btn--secondary" type="button">
-          Odśwież dane
-        </button>
-      </div>
+      </aside>
     </div>
   </header>
 
@@ -59,7 +93,10 @@
 
     <section aria-labelledby="kpi-heading" class="section">
       <div class="section__head">
-        <h2 id="kpi-heading">Podsumowanie dnia — monitorowane stacje</h2>
+        <div class="section__title-wrap">
+          <span class="section__index">01</span>
+          <h2 id="kpi-heading">Podsumowanie dnia — monitorowane stacje</h2>
+        </div>
         <span id="kpi-breakdown" class="breakdown-pill">Oczekiwanie na dane…</span>
       </div>
 
@@ -83,21 +120,23 @@
         </article>
 
         <article class="kpi-card">
-          <p class="kpi-card__label">Kursy / odwołania</p>
+          <p class="kpi-card__label">Obserwowane kursy</p>
           <p id="kpi-runs-cancelled" class="kpi-card__value">—</p>
           <p id="kpi-runs-cancelled-sub" class="kpi-card__sub">—</p>
         </article>
       </div>
     </section>
 
-    <section id="network-stats-section" aria-labelledby="network-heading" class="panel panel--network section" hidden>
-      <div class="panel__head panel__head--wrap">
+    <section id="network-stats-section" aria-labelledby="network-heading" class="board-panel board-panel--network section" hidden>
+      <div class="board-panel__head">
         <div>
-          <span class="panel__kicker">Skala ogólnopolska · cała sieć kolejowa</span>
-          <h2 id="network-heading">Statystyka krajowa (cała sieć PKP PLK)</h2>
-          <p id="network-stats-sub" class="panel__sub">Zbiorcze liczniki dzienne z endpointu /api/v1/operations/statistics.</p>
+          <span class="panel-kicker">STATYSTYKA OGÓLNOPOLSKA · /API/V1/OPERATIONS/STATISTICS</span>
+          <h2 id="network-heading">Statystyka krajowa — cała sieć PKP PLK</h2>
+          <p id="network-stats-sub" class="board-panel__sub">
+            Zbiorcze liczniki dzienne dla całej sieci kolejowej w Polsce (niezależnie od wybranych 6 stacji).
+          </p>
         </div>
-        <span id="network-stats-date" class="pill-count">—</span>
+        <span id="network-stats-date" class="board-tag">—</span>
       </div>
 
       <div class="network-grid">
@@ -118,96 +157,104 @@
           <p id="net-not-started" class="network-stat__value">—</p>
         </article>
         <article class="network-stat">
-          <p class="network-stat__label">Odwołane (w tym częściowo)</p>
+          <p class="network-stat__label">Odwołane (w tym częśc.)</p>
           <p id="net-cancelled" class="network-stat__value tone-bad">—</p>
         </article>
       </div>
     </section>
 
-    <div class="workspace-grid section">
-      <section aria-labelledby="routes-heading" class="panel panel--routes">
-        <div class="panel__head">
-          <div>
-            <h2 id="routes-heading">Obserwowane pociągi</h2>
-            <p class="panel__sub">Kliknij kurs pociągu, aby wygenerować dla niego paragon.</p>
-          </div>
-          <span id="routes-count" class="pill-count">0 kursów</span>
+    <section aria-labelledby="board-heading" class="board-panel board-panel--departures section">
+      <div class="board-panel__head">
+        <div>
+          <span class="panel-kicker">TABLICA KURSÓW · WSZYSCY PRZEWOŹNICY</span>
+          <h2 id="board-heading">Obserwowane pociągi na monitorowanych stacjach</h2>
+          <p class="board-panel__sub">
+            Kliknij „Szczegóły” przy dowolnym kursie, aby sprawdzić dane z dnia oraz orientacyjne zestawienie składu na torze.
+          </p>
         </div>
+        <div class="board-panel__head-right">
+          <span id="routes-count" class="board-tag">0 kursów</span>
+        </div>
+      </div>
 
-        <div id="stations-summary" class="stations-strip" aria-label="Podsumowanie stacji"></div>
+      <div id="stations-summary" class="stations-strip" role="group" aria-label="Filtruj według stacji"></div>
 
-        <div class="routes-toolbar">
+      <div class="board-toolbar">
+        <div class="board-toolbar__filters">
           <label class="filter-toggle" for="routes-problem-only">
             <input id="routes-problem-only" class="filter-toggle__input" type="checkbox">
-            <span class="filter-toggle__track" aria-hidden="true"></span>
+            <span class="filter-toggle__box" aria-hidden="true"></span>
             <span class="filter-toggle__label">Tylko opóźnione lub odwołane</span>
           </label>
-          <label class="toolbar-select" for="station-filter-select">
+
+          <label class="toolbar-field" for="station-filter-select">
             <span class="sr-only">Filtruj według stacji</span>
-            <select id="station-filter-select" class="field__control field__control--compact">
+            <select id="station-filter-select" class="board-control">
               <option value="">Wszystkie stacje</option>
             </select>
           </label>
-        </div>
 
-        <ul id="routes-list" class="routes-list" aria-live="polite"></ul>
-      </section>
-
-      <section aria-labelledby="receipt-heading" class="panel panel--featured">
-        <div class="panel__head">
-          <div>
-            <span class="panel__kicker">Generator grafiki PNG</span>
-            <h2 id="receipt-heading">Paragon za opóźnienie</h2>
-            <p class="panel__sub">Utwórz i pobierz pamiątkowy paragon lokalnie w przeglądarce.</p>
-          </div>
-        </div>
-
-        <div class="receipt-controls">
-          <label class="field">
-            <span class="field__label">Pociąg na paragonie</span>
-            <select id="receipt-route-select" class="field__control"></select>
+          <label class="toolbar-field" for="carrier-filter-select">
+            <span class="sr-only">Filtruj według przewoźnika</span>
+            <select id="carrier-filter-select" class="board-control">
+              <option value="">Wszyscy przewoźnicy</option>
+            </select>
           </label>
 
-          <label class="field">
-            <span class="field__label">Dopisek własny (opcjonalnie, maks. 42 znaki)</span>
+          <label class="toolbar-field toolbar-field--search" for="train-search-input">
+            <span class="sr-only">Szukaj pociągu po numerze lub nazwie</span>
             <input
-              id="receipt-note-input"
-              class="field__control"
-              type="text"
-              maxlength="42"
-              placeholder="np. Kawa na peronie gratis (nie)"
+              id="train-search-input"
+              class="board-control"
+              type="search"
+              placeholder="Szukaj: nr, nazwa (np. Wetlina, Bieszczady)…"
               autocomplete="off"
             >
           </label>
         </div>
 
-        <div class="receipt-stage">
-          <canvas
-            id="receipt-canvas"
-            width="640"
-            height="880"
-            aria-label="Podgląd paragonu za opóźnienie"
-          ></canvas>
-        </div>
-
-        <div class="receipt-actions">
-          <button id="download-receipt-btn" class="btn btn--primary btn--download" type="button">
-            Pobierz paragon PNG
+        <div class="board-toolbar__featured" aria-label="Szybki podgląd pociągów na trasie Kraków–Krosno–Zagórz">
+          <span class="featured-label">Kierunek Kraków–Krosno (ZKA):</span>
+          <button
+            id="quick-wetlina-btn"
+            class="btn btn--accent-outline btn--sm"
+            type="button"
+            data-featured-train="wetlina"
+          >
+            Szczegóły: IC Wetlina
           </button>
-          <span id="receipt-status" class="receipt-status muted" aria-live="polite"></span>
+          <button
+            id="quick-bieszczady-btn"
+            class="btn btn--accent-outline btn--sm"
+            type="button"
+            data-featured-train="bieszczady"
+          >
+            Szczegóły: IC Bieszczady
+          </button>
         </div>
-      </section>
-    </div>
+      </div>
 
-    <section aria-labelledby="trend-heading" class="panel section">
-      <div class="panel__head panel__head--wrap">
+      <div class="board-table-head" aria-hidden="true">
+        <span>PRZEWOŹNIK</span>
+        <span>POCIĄG / NAZWA</span>
+        <span>STACJA POMIARU</span>
+        <span>STATUS I OPÓŹNIENIE</span>
+        <span class="board-table-head__right">SZCZEGÓŁY</span>
+      </div>
+
+      <ul id="routes-list" class="board-list" aria-live="polite"></ul>
+    </section>
+
+    <section aria-labelledby="trend-heading" class="board-panel section">
+      <div class="board-panel__head">
         <div>
+          <span class="panel-kicker">HISTORIA POMIARÓW</span>
           <h2 id="trend-heading">Trend z ostatnich dni</h2>
-          <p id="trend-sub" class="panel__sub">—</p>
+          <p id="trend-sub" class="board-panel__sub">—</p>
         </div>
-        <label class="field field--inline">
-          <span class="field__label">Wskaźnik</span>
-          <select id="trend-metric-select" class="field__control">
+        <label class="inline-select" for="trend-metric-select">
+          <span class="inline-select__label">Wskaźnik</span>
+          <select id="trend-metric-select" class="board-control">
             <option value="punctuality">Punktualność (%)</option>
             <option value="mean">Średnie opóźnienie (min)</option>
             <option value="max">Maks. opóźnienie (min)</option>
@@ -215,14 +262,17 @@
         </label>
       </div>
       <div id="trend-chart" class="chart" aria-live="polite"></div>
-      <p id="trend-note" class="muted chart-note"></p>
+      <p id="trend-note" class="chart-note"></p>
     </section>
 
-    <section aria-labelledby="method-heading" class="panel panel--method">
-      <div class="panel__head">
+    <section aria-labelledby="method-heading" class="board-panel board-panel--method">
+      <div class="board-panel__head">
         <div>
+          <span class="panel-kicker">METODOLOGIA POMIARU</span>
           <h2 id="method-heading">Metodologia i ograniczenia danych</h2>
-          <p class="panel__sub">Próg punktualności, zasady liczenia unikalnych kursów oraz zakres pomiaru.</p>
+          <p class="board-panel__sub">
+            Próg punktualności, zasady liczenia unikalnych kursów oraz zakres zbieranych danych.
+          </p>
         </div>
       </div>
       <div class="method-layout">
@@ -238,20 +288,87 @@
   <footer class="page-footer">
     <div class="container page-footer__stack">
       <div class="disclaimer-box" role="note" aria-label="Zastrzeżenie prawne">
-        <p class="disclaimer-box__title">Zastrzeżenie</p>
+        <p class="disclaimer-box__title">ZASTRZEŻENIE — PROJEKT NIEZALEŻNY</p>
         <p class="disclaimer-box__text">
-          To prywatny, niezależny projekt edukacyjno-informacyjny. Strona nie jest w żaden sposób powiązana,
-          wspierana ani oficjalnie reprezentowana przez PKP Intercity S.A., PKP Polskie Linie Kolejowe S.A.
-          (PKP PLK) ani inne spółki z grupy PKP. Szczegółowe dane opóźnień obejmują monitorowane stacje
-          (Małopolska, Podkarpacie / Kraków–Krosno i Warszawa Zachodnia, wszyscy przewoźnicy), natomiast
-          sekcja krajowa przedstawia zbiorcze liczniki dla całej sieci.
+          To prywatny, niezależny projekt edukacyjno-informacyjny niezwiązany z PKP Intercity S.A.,
+          PKP Polskie Linie Kolejowe S.A. (PKP PLK) ani żadną spółką z grupy PKP. Strona nie jest
+          oficjalnym systemem informacji pasażerskiej. Szczegółowe dane opóźnień obejmują monitorowane
+          stacje (Małopolska, Podkarpacie — w tym kierunek Kraków–Krosno z odcinkiem ZKA do Zagórza —
+          oraz Warszawa Zachodnia, wszyscy przewoźnicy), sekcja krajowa prezentuje zbiorcze liczniki
+          dla całej sieci, a graficzne zestawienia składów mają charakter wyłącznie orientacyjny.
         </p>
       </div>
       <div class="page-footer__meta">
-        <span>Statyczna strona (czysty HTML + CSS + JS) · źródło: <code>./stats.json</code> z lokalnej bazy SQLite</span>
+        <span>Statyczna tablica (czysty HTML + CSS + JS) · źródło danych: <code>./stats.json</code> z lokalnej bazy SQLite</span>
         <span id="schema-info" class="muted"></span>
       </div>
     </div>
   </footer>
+
+  <div
+    id="details-modal"
+    class="modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="modal-train-title"
+    hidden
+  >
+    <div class="modal-panel">
+      <div class="modal-header">
+        <div class="modal-header__main">
+          <div class="modal-header__badges">
+            <span id="modal-carriers" class="carrier-badges"></span>
+            <span id="modal-status-tag" class="status-tag status-tag--muted">—</span>
+            <span id="modal-source-tag" class="board-tag board-tag--subtle" hidden></span>
+          </div>
+          <h2 id="modal-train-title" class="modal-title">—</h2>
+          <p id="modal-train-subtitle" class="modal-subtitle">—</p>
+        </div>
+        <button id="modal-close-btn" class="btn btn--board modal-close-btn" type="button" aria-label="Zamknij szczegóły kursu">
+          ✕ Zamknij
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div id="modal-reference-banner" class="alert alert--info" hidden></div>
+
+        <section class="modal-section" aria-labelledby="modal-facts-heading">
+          <h3 id="modal-facts-heading" class="modal-section__title">Dane kursu z dnia operacyjnego</h3>
+          <dl id="modal-facts-grid" class="facts-grid"></dl>
+        </section>
+
+        <section class="modal-section" aria-labelledby="modal-consist-heading">
+          <div class="modal-consist-head">
+            <div>
+              <h3 id="modal-consist-heading" class="modal-section__title">Graficzne zestawienie składu na torze</h3>
+              <p id="modal-consist-meta" class="modal-consist-meta">—</p>
+            </div>
+            <span id="modal-consist-type" class="board-tag">—</span>
+          </div>
+
+          <div id="modal-zka-notice" class="zka-banner" hidden>
+            <span class="zka-banner__badge">ZKA</span>
+            <div class="zka-banner__content">
+              <strong id="modal-zka-title" class="zka-banner__title">Odcinek ZKA: Krosno → Zagórz</strong>
+              <p id="modal-zka-desc" class="zka-banner__text">
+                Na odcinku Krosno – Zagórz na wybranej relacji może obowiązywać Zastępcza Komunikacja Autobusowa (ZKA).
+              </p>
+            </div>
+          </div>
+
+          <div class="consist-stage">
+            <div id="consist-svg-wrap" class="consist-viewport" tabindex="0" aria-label="Schemat składu pociągu na torze"></div>
+            <p class="consist-scroll-hint">Przewiń poziomo, aby zobaczyć wszystkie wagony i ewentualny odcinek ZKA →</p>
+          </div>
+
+          <div id="consist-legend" class="consist-legend" aria-label="Legenda udogodnień w wagonach"></div>
+
+          <p id="modal-consist-disclaimer" class="consist-disclaimer">
+            Uwaga: zestawienie składu (lokomotywa/jednostka, układ klas i udogodnienia) ma charakter orientacyjny. Rzeczywista konfiguracja zależy od bieżącej dyspozycji przewoźnika. Dane o opóźnieniu i statusie pochodzą z monitora PKP PLK.
+          </p>
+        </section>
+      </div>
+    </div>
+  </div>
 </body>
 </html>
