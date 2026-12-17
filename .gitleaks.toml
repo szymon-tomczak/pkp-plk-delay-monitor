@@ -23,10 +23,21 @@ regexes = [
     '''replace_me''',
     '''example''',
 ]
-[allowlist]
+[[allowlists]]
 description = "Allow placeholder values in docs, example env, and offline tests"
 paths = [
     '''^\.env\.example$''',
     '''^BLUEPRINT\.md$''',
     '''^tests/''',
+]
+
+[[allowlists]]
+description = "Allow route_key identifiers in site_dist/stats.json (false positive on generic-api-key)"
+condition = "AND"
+paths = [
+    '''^site_dist/stats\.json$''',
+]
+regexTarget = "line"
+regexes = [
+    '''^\s*"route_key":\s*"[A-Za-z0-9_-]{1,32}",?\s*$''',
 ]
