@@ -1,0 +1,373 @@
+"""Unit tests for the honest SQLite -> JSON site exporter (no PKP PLK API access)."""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sqlite3
+import subprocess
+import sys
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from plk_monitor.config import Settings, TrackedRouteConfig
+from plk_monitor.models import TrainSnapshot, TrainStatus
+from plk_monitor.site_export import (
+    SiteExportError,
+    build_site_stats,
+    export_site_stats,
+)
+from plk_monitor.storage import SqliteStorage
+
+DAY = "2026-12-17"
+NOW = datetime(2026, 12, 17, 21, 30, 0, tzinfo=UTC)
+
+
+def _routes() -> list[TrackedRouteConfig]:
+    return [
+        TrackedRouteConfig(
+            route_id="R-A",
+            train_number="IC 1",
+            carrier_code="IC",
+            station_id="100",
+            station_name="Stacja A",
+        ),
+        TrackedRouteConfig(
+            route_id="R-B",
+            train_number="EIP 2",
+            carrier_code="IC",
+            station_id="100",  # same station as R-A -> 2 routes, 1 station
+            station_name="Stacja A",
+        ),
+        TrackedRouteConfig(
+            route_id="R-C",
+            train_number="TLK 3",
+            carrier_code="IC",
+            station_id="200",
+            station_name="Stacja C",
+        ),
+    ]
+
+
+def _snap(
+    route_key: str,
+    delay: int,
+    *,
+    data_version: str,
+    recorded_at: str,
+    operating_date: str = DAY,
+    status: TrainStatus = TrainStatus.RUNNING,
+    schedule_id: str | None = "S1",
+    order_id: str | None = "1",
+) -> TrainSnapshot:
+    return TrainSnapshot(
+        route_key=route_key,
+        train_number="X",
+        station_id="100",
+        station_name="Stacja",
+        operating_date=operating_date,
+        schedule_id=schedule_id,
+        order_id=order_id,
+        data_version=data_version,
+        train_status=status,
+        arrival_delay_minutes=delay,
+        departure_delay_minutes=delay,
+        effective_delay_minutes=delay,
+        recorded_at=recorded_at,
+    )
+
+
+@pytest.fixture
+def db(temp_db: SqliteStorage) -> SqliteStorage:
+    temp_db.sync_tracked_routes(_routes())
+    return temp_db
+
+
+def _build(db: SqliteStorage, **kwargs: Any) -> dict[str, Any]:
+    params: dict[str, Any] = {
+        "demo_mode": True,
+        "operating_date": date.fromisoformat(DAY),
+        "now_utc": NOW,
+    }
+    params.update(kwargs)
+    stats = build_site_stats(db.connection, **params)
+    dumped: dict[str, Any] = stats.model_dump(mode="json")
+    return dumped
+
+
+def test_top_level_format_and_flags(db: SqliteStorage) -> None:
+    doc = _build(db)
+    assert set(doc) == {
+        "schema_version",
+        "demo_mode",
+        "generated_at_utc",
+        "operating_date",
+        "methodology",
+        "summary",
+        "routes",
+        "history",
+    }
+    assert doc["demo_mode"] is True
+    assert doc["generated_at_utc"] == "2026-12-17T21:30:00Z"
+    assert doc["operating_date"] == DAY
+    assert _build(db, demo_mode=False)["demo_mode"] is False
+
+
+def test_repeated_snapshots_of_one_course_are_counted_once(db: SqliteStorage) -> None:
+    # One course (same schedule/order) observed under 3 data versions: 20 -> 12 -> 3 min.
+    db.upsert_snapshot(_snap("R-A", 20, data_version="v1", recorded_at="2026-12-17T08:00:00Z"))
+    db.upsert_snapshot(_snap("R-A", 12, data_version="v2", recorded_at="2026-12-17T09:00:00Z"))
+    db.upsert_snapshot(_snap("R-A", 3, data_version="v3", recorded_at="2026-12-17T10:00:00Z"))
+
+    summary = _build(db)["summary"]
+    assert summary["total_snapshots"] == 3
+    assert summary["unique_courses"] == 1
+    # Latest snapshot (3 min) decides; naive row counting would report 2 delayed of 3.
+    assert summary["punctual_courses"] == 1
+    assert summary["delayed_courses"] == 0
+    assert summary["punctuality_percent"] == 100.0
+    assert summary["max_delay_minutes"] == 3
+    assert summary["mean_delay_minutes"] == 3.0
+
+
+def test_distinct_schedule_or_order_are_distinct_courses(db: SqliteStorage) -> None:
+    db.upsert_snapshot(
+        _snap("R-A", 1, data_version="v1", recorded_at="2026-12-17T08:00:00Z", schedule_id="S1")
+    )
+    db.upsert_snapshot(
+        _snap("R-A", 30, data_version="v2", recorded_at="2026-12-17T09:00:00Z", schedule_id="S2")
+    )
+    db.upsert_snapshot(
+        _snap(
+            "R-A",
+            2,
+            data_version="v3",
+            recorded_at="2026-12-17T10:00:00Z",
+            schedule_id="S2",
+            order_id="2",
+        )
+    )
+    summary = _build(db)["summary"]
+    assert summary["unique_courses"] == 3
+    assert summary["total_snapshots"] == 3
+    assert summary["delayed_courses"] == 1
+
+
+def test_summary_math_cancelled_threshold_and_early_arrivals(db: SqliteStorage) -> None:
+    db.upsert_snapshot(  # exactly at threshold -> punctual
+        _snap("R-A", 5, data_version="v1", recorded_at="2026-12-17T08:00:00Z", schedule_id="A")
+    )
+    db.upsert_snapshot(  # one minute over -> delayed
+        _snap("R-A", 6, data_version="v2", recorded_at="2026-12-17T08:00:00Z", schedule_id="B")
+    )
+    db.upsert_snapshot(  # early -> clamped to 0 (does not offset real delays)
+        _snap("R-B", -4, data_version="v1", recorded_at="2026-12-17T08:00:00Z", schedule_id="C")
+    )
+    db.upsert_snapshot(  # cancelled: in denominator, excluded from mean/max
+        _snap(
+            "R-C",
+            99,
+            data_version="v1",
+            recorded_at="2026-12-17T08:00:00Z",
+            schedule_id="D",
+            status=TrainStatus.CANCELLED,
+        )
+    )
+    summary = _build(db)["summary"]
+    assert summary["unique_courses"] == 4
+    assert summary["punctual_courses"] == 2
+    assert summary["delayed_courses"] == 1
+    assert summary["cancelled_courses"] == 1
+    assert summary["punctuality_percent"] == 50.0
+    assert summary["mean_delay_minutes"] == 3.67  # (5 + 6 + 0) / 3
+    assert summary["max_delay_minutes"] == 6
+
+
+def test_empty_database_gives_nulls_not_fake_zeros(db: SqliteStorage) -> None:
+    doc = _build(db)
+    summary = doc["summary"]
+    assert summary["unique_courses"] == 0
+    assert summary["total_snapshots"] == 0
+    assert summary["punctuality_percent"] is None
+    assert summary["mean_delay_minutes"] is None
+    assert summary["max_delay_minutes"] is None
+    assert doc["history"] == []
+
+
+def test_routes_list_is_complete_and_methodology_counts(db: SqliteStorage) -> None:
+    db.upsert_snapshot(_snap("R-A", 22, data_version="v1", recorded_at="2026-12-17T08:00:00Z"))
+    db.upsert_snapshot(_snap("R-A", 22, data_version="v2", recorded_at="2026-12-17T09:00:00Z"))
+
+    doc = _build(db)
+    routes = {r["route_key"]: r for r in doc["routes"]}
+    assert list(routes) == ["R-A", "R-B", "R-C"]  # full list, not top-N
+    assert routes["R-A"]["unique_courses"] == 1
+    assert routes["R-A"]["total_snapshots"] == 2
+    assert routes["R-A"]["delayed_courses"] == 1
+    assert routes["R-A"]["latest_status"] == "Running"
+    assert routes["R-A"]["last_recorded_at"] == "2026-12-17T09:00:00Z"
+    assert routes["R-B"]["unique_courses"] == 0
+    assert routes["R-B"]["punctuality_percent"] is None
+    assert routes["R-B"]["latest_status"] is None
+
+    method = doc["methodology"]
+    assert method["on_time_threshold_minutes"] == 5
+    assert method["monitored_routes"] == 3
+    assert method["monitored_stations"] == 2  # distinct station_id: 100, 200
+    assert "unikalny kurs" in method["counting_unit"]
+    assert method["history_window_days"] == 14
+
+
+def test_inactive_routes_are_not_listed(db: SqliteStorage) -> None:
+    db.connection.execute("UPDATE tracked_routes SET is_active = 0 WHERE route_key = 'R-C';")
+    doc = _build(db)
+    assert [r["route_key"] for r in doc["routes"]] == ["R-A", "R-B"]
+    assert doc["methodology"]["monitored_stations"] == 1
+
+
+def test_history_window_ordering_and_missing_days(db: SqliteStorage) -> None:
+    # Inside 7-day window: Dec 11..17. Dec 10 is outside. Dec 13-15 have no data.
+    for day, delay in (("2026-12-10", 40), ("2026-12-11", 2), ("2026-12-12", 10), (DAY, 1)):
+        db.upsert_snapshot(
+            _snap(
+                "R-A",
+                delay,
+                data_version=f"v-{day}",
+                recorded_at=f"{day}T08:00:00Z",
+                operating_date=day,
+            )
+        )
+    # Second snapshot of the same course on Dec 12 must not add a course.
+    db.upsert_snapshot(
+        _snap(
+            "R-A",
+            10,
+            data_version="v-b-2026-12-12",
+            recorded_at="2026-12-12T09:00:00Z",
+            operating_date="2026-12-12",
+        )
+    )
+
+    history = _build(db, history_days=7)["history"]
+    assert [h["date"] for h in history] == ["2026-12-11", "2026-12-12", DAY]
+    assert history[1]["unique_courses"] == 1
+    assert history[1]["total_snapshots"] == 2
+    assert history[1]["delayed_courses"] == 1
+    assert history[1]["punctuality_percent"] == 0.0
+
+    wide = _build(db, history_days=14)["history"]
+    assert [h["date"] for h in wide][0] == "2026-12-10"
+
+
+@pytest.mark.parametrize("days", [0, 6, 15])
+def test_history_days_bounds(db: SqliteStorage, days: int) -> None:
+    with pytest.raises(ValueError, match="history_days"):
+        _build(db, history_days=days)
+
+
+def _settings(tmp_path: Path, project_root: Path, db_path: Path) -> Settings:
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("app:\n  demo_mode: true\n", encoding="utf-8")
+    return Settings(
+        DEMO_MODE=True,
+        CONFIG_FILE=cfg,
+        FIXTURES_DIR=project_root / "fixtures",
+        DATABASE_URL=f"sqlite:///{db_path.as_posix()}",
+        DAILY_ON_TIME_THRESHOLD_MINUTES=5,
+    )
+
+
+def test_export_writes_json_read_only_and_without_network(
+    tmp_path: Path,
+    project_root: Path,
+    db: SqliteStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db.upsert_snapshot(_snap("R-A", 22, data_version="v1", recorded_at="2026-12-17T08:00:00Z"))
+    db_path = tmp_path / "test_monitor.db"
+    settings = _settings(tmp_path, project_root, db_path)
+
+    def _no_network(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("site export must not open network connections")
+
+    monkeypatch.setattr(socket.socket, "connect", _no_network)
+
+    out = tmp_path / "site_dist" / "stats.json"
+    result = export_site_stats(settings, out, now_utc=NOW)
+    assert result == out
+    assert not out.with_name("stats.json.tmp").exists()
+
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    assert doc["demo_mode"] is True
+    assert doc["operating_date"] == DAY  # Europe/Warsaw date of NOW (22:30 local)
+    assert doc["summary"]["unique_courses"] == 1
+    assert len(doc["routes"]) == 3
+
+    # Database is untouched by the exporter.
+    count = db.connection.execute("SELECT COUNT(*) FROM delay_snapshots;").fetchone()[0]
+    assert count == 1
+
+
+def test_export_connection_is_read_only(tmp_path: Path, db: SqliteStorage) -> None:
+    from plk_monitor.site_export import _open_read_only
+
+    conn = _open_read_only(tmp_path / "test_monitor.db")
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            conn.execute("DELETE FROM tracked_routes;")
+    finally:
+        conn.close()
+
+
+def test_export_errors_for_missing_or_memory_database(tmp_path: Path, project_root: Path) -> None:
+    settings = _settings(tmp_path, project_root, tmp_path / "missing.db")
+    with pytest.raises(SiteExportError, match="not found"):
+        export_site_stats(settings, tmp_path / "out.json", now_utc=NOW)
+    assert not (tmp_path / "out.json").exists()
+
+    memory = settings.model_copy(update={"DATABASE_URL": "sqlite:///:memory:"})
+    with pytest.raises(SiteExportError, match="file-based"):
+        export_site_stats(memory, tmp_path / "out.json", now_utc=NOW)
+
+
+def test_export_cli_demo_end_to_end(
+    tmp_path: Path,
+    project_root: Path,
+    db: SqliteStorage,
+) -> None:
+    db.upsert_snapshot(_snap("R-A", 8, data_version="v1", recorded_at="2026-12-17T08:00:00Z"))
+    out = tmp_path / "web" / "stats.json"
+
+    env = os.environ.copy()
+    env["DATABASE_URL"] = f"sqlite:///{(tmp_path / 'test_monitor.db').as_posix()}"
+    env["CONFIG_FILE"] = str(project_root / "config.yaml")
+    env["FIXTURES_DIR"] = str(project_root / "fixtures")
+    env["PLK_API_KEY"] = ""
+    env["DEMO_MODE"] = "false"  # --demo must override
+
+    proc = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-m",
+            "plk_monitor.site_export",
+            "--demo",
+            "--date",
+            DAY,
+            "--output",
+            str(out),
+        ],
+        cwd=str(project_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "API calls=0" in proc.stdout
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    assert doc["demo_mode"] is True
+    assert doc["summary"]["delayed_courses"] == 1

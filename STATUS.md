@@ -1,7 +1,7 @@
 # Status projektu: PKP PLK Train Delay & Punctuality Monitor
 
 - **Data aktualizacji:** 2026-12-17
-- **Obecny etap:** **MVP Core Complete & Live API Verified** — wdrożono wszystkie `16` modułów źródłowych `src/plk_monitor/`, `13`-modułową macierz testów `tests/` (`10` unit + `3` integration, `124` testy), `9` fixtures w `fixtures/`, konteneryzację (`Dockerfile`, `docker-compose.yml`, `.dockerignore`), repozytorium Git (`main`) oraz weryfikację kontraktu na żywym API PKP PLK i `/swagger/v1/swagger.json`. Lokalne bramki jakości (`ruff check .`, `ruff format --check .`, `mypy src/`, `pytest -v`, `G2`–`G9`) przechodzą; GitHub Actions CI (`.github/workflows/ci.yml`: `lint-type-test`, `secret-scan`, `docker-build-check`) jest zielone po poprawkach `.gitleaks.toml` i `.github/workflows/ci.yml`.
+- **Obecny etap:** **MVP Core Complete, Live API Verified & Web Layer Step 3 (`site_dist/` + `gh-pages`)** — wdrożono `18` modułów źródłowych `src/plk_monitor/` (w tym `site_export.py` z Kroku 2 i bezpieczny publikator `site_publish.py` z Kroku 3), `15`-modułową macierz testów `tests/` (`12` unit + `3` integration, `157` testów), `9` fixtures w `fixtures/`, konteneryzację (`Dockerfile`, `docker-compose.yml`, `.dockerignore`), repozytorium Git (`main`) oraz weryfikację kontraktu na żywym API PKP PLK i `/swagger/v1/swagger.json`. Lokalne bramki jakości (`ruff check .`, `ruff format --check .`, `mypy src/`, `pytest -v`, `G2`–`G9`) przechodzą; GitHub Actions CI (`.github/workflows/ci.yml`: `lint-type-test`, `secret-scan`, `docker-build-check`) jest zielone. W Kroku 3 dodano w `site_dist/` pasek ostrzegawczy o nieaktualnych danych (`>30h` od `generated_at_utc`) oraz bezpieczny skrypt publikacji na osobną gałąź `gh-pages` (`python -m plk_monitor.site_publish`) z twardą blokadą na pliki spoza 4 statycznych plików i bez dotykania `main`.
 
 ---
 
@@ -57,16 +57,41 @@
 | `docker-compose.yml` | `DONE` | `read_only: true`, `cap_drop: ALL`, `tmpfs /tmp`, wolumeny `plk_data`/`plk_output`, profile `demo` i `live` |
 | Git (`.git`, gałąź `main`) | `DONE` | Repo na gałęzi `main` (`origin` GitHub); `.env`, `data/`, `output/` wykluczone przez `.gitignore` |
 
+### Warstwa WWW — Krok 1 (`site_dist/`)
+| Element | Status | Uwagi |
+|---|---|---|
+| `site_dist/index.html` | `DONE` | Krok 2: ścisłe `Content-Security-Policy`; baner `TRYB DEMO`/`TRYB LIVE` wyłącznie z pola `demo_mode`, 4 kafelki KPI, wykres trendu, panel metodologii, lista wszystkich tras, generator paragonu PNG |
+| `site_dist/styles.css` | `DONE` | Czysty CSS bez frameworków i zewnętrznych zależności (Krok 2: wykres, metodologia, filtr tras) |
+| `site_dist/app.js` | `DONE` | Krok 2: czysty JS; walidacja `schema_version`/`demo_mode` (brak zgadywania trybu), renderowanie wyłącznie przez `textContent` / `createElement` / `createElementNS` (zero `innerHTML`), wykres SVG z `history` (bez interpolacji dni bez zapisów), paragon `<canvas>` → PNG |
+| `site_dist/stats.json` | `DONE` | Krok 2: nowy format z `python -m plk_monitor.site_export --demo` (lokalny SQLite, `0` zapytań do API); zastępuje format `DailyStats` z Kroku 1 |
+
+### Warstwa WWW — Krok 2 (eksporter SQLite → JSON)
+| Element | Status | Uwagi |
+|---|---|---|
+| `src/plk_monitor/site_export.py` | `DONE` | `build_site_stats()` (czysta funkcja nad `sqlite3.Connection`) i `export_site_stats()` (połączenie `mode=ro` + `PRAGMA query_only`, zapis atomowy `*.tmp` → `os.replace`); CLI `python -m plk_monitor.site_export [--demo] [--output] [--date] [--days 7-14]`; nie importuje klienta API, `quota` ani klucza API; `DailyStats`/`daily_stats.py`/`main.py`/`config.yaml`/`.env` bez zmian |
+| Format `stats.json` | `DONE` | `schema_version`, `demo_mode`, `generated_at_utc`, `operating_date`, `methodology` (próg `5` min, liczba stacji i tras, jednostka = unikalny kurs/dzień), `summary` (kursy, punktualne, opóźnione, odwołane, %, średnie i maks. opóźnienie, osobno `total_snapshots`), `routes` (wszystkie aktywne trasy), `history` (okno `7–14` dni, tylko dni obecne w bazie) |
+| Definicja unikalnego kursu | `DONE` | Klucz: `route_key + operating_date + schedule_id + order_id`; o statusie i opóźnieniu decyduje **ostatni** zapis kursu; odwołane wchodzą do mianownika punktualności, ale nie do średniej/maks.; wczesne przyjazdy liczone jako `0` min; brak danych = `null` (nie fałszywe `0`) |
+| `tests/unit/test_site_export.py` | `DONE` | `15` testów PASS: deduplikacja zapisów, rozróżnianie `schedule_id`/`order_id`, próg `5` vs `6` min, odwołane, wczesne przyjazdy, pusta baza (`null`), pełna lista tras, liczba stacji, trasy nieaktywne, okno historii i luki, zakres `--days`, brak sieci (`socket.connect` zablokowany), połączenie tylko do odczytu, brak/`:memory:` DB, CLI e2e `--demo` |
+
+### Warstwa WWW — Krok 3 (publikacja na GitHub Pages `gh-pages`)
+| Element | Status | Uwagi |
+|---|---|---|
+| Pasek nieaktualnych danych (`site_dist/`) | `DONE` | `#stale-banner` w `index.html` / `styles.css` / `app.js` (renderowany wyłącznie przez `textContent`); ukryty dla świeżych danych, widoczny gdy `generated_at_utc` jest starsze niż `30` godz. lub niepoprawne |
+| `src/plk_monitor/site_publish.py` | `DONE` | CLI `python -m plk_monitor.site_publish [--site-dir] [--branch gh-pages] [--remote origin] [--dry-run]`; twardo blokuje publikację, jeśli w `site_dist/` znajduje się cokolwiek poza `index.html`, `styles.css`, `app.js`, `stats.json` (np. `.env`, `*.db`, `config.yaml`, logi, podkatalogi, symlinki), brakuje pliku, plik jest pusty lub `stats.json` jest niepoprawny; blokuje `main`/`master`; buduje jednokomitowy obraz w izolowanym katalogu tymczasowym bez dotykania `main` i bez odpalania CI |
+| `tests/unit/test_site_publish.py` | `DONE` | `18` testów PASS: akceptacja dokładnie 4 plików, twarde blokady dla `.env`/`*.db`/`config.yaml`/`*.log`/podkatalogów/braków/pustych plików/błędnego JSON, blokada `main`/`master`, publikacja bez dotykania `main`, `--dry-run`, kody wyjścia CLI |
+
 ---
 
 ## 2. Wyniki ostatnich weryfikacji (2026-12-17)
 
 | Komenda / Bramka | Status | Dokładny wynik |
 |---|---|---|
-| `ruff check .` (`G11`) | `PASS` | `All checks passed!` (exit `0`, uruchomione po aktualizacjach `config.yaml`, `README.md`, `BLUEPRINT.md`, `STATUS.md`) |
-| `ruff format --check .` (`G11`) | `PASS` | `31 files already formatted` (exit `0`) |
-| `mypy src/` (`G11`) | `PASS` | `Success: no issues found in 16 source files` (exit `0`) |
-| `pytest -v` (pełna macierz) | `PASS` | `124 passed, 1 warning in 8.08s` (exit `0`, po aktualizacji `config.yaml`; `StarletteDeprecationWarning` w `fastapi/testclient.py`) |
+| `ruff check .` (`G11`) | `PASS` | `All checks passed!` (exit `0`, po Kroku 3 WWW) |
+| `ruff format --check .` (`G11`) | `PASS` | `35 files already formatted` (exit `0`) |
+| `mypy src/` (`G11`) | `PASS` | `Success: no issues found in 18 source files` (exit `0`) |
+| `pytest -v` (pełna macierz) | `PASS` | `157 passed, 1 warning in 13.89s` (`139` dotychczasowe + `18` nowych `test_site_publish.py`; `StarletteDeprecationWarning` w `fastapi/testclient.py`) |
+| `python -m plk_monitor.site_publish --dry-run` | `PASS` | `Dry-run OK (not pushed): app.js, index.html, stats.json, styles.css -> origin/gh-pages (operating_date=2026-12-17)` |
+| Weryfikacja w przeglądarce (Krok 2 fix + Krok 3 pasek `>30h`) | `PASS` | `POZ-WRO-TLK53102` wyświetla `ODWOŁANY` i `"Brak kursów nieodwołanych (brak opóźnienia do policzenia)"`; `#stale-banner` ukryty przy świeżym `stats.json` i widoczny z komunikatem `"Uwaga: dane są nieaktualne ... (ponad 30 godz., ...)"` dla daty starszej niż 30h; `0` błędów konsoli i sieci |
 | GitHub Actions CI (`.github/workflows/ci.yml`) | `PASS (CI)` | Zielone po poprawkach `.gitleaks.toml` i `.github/workflows/ci.yml` (`lint-type-test`, `secret-scan`, `docker-build-check`) |
 | `G1` (`gitleaks`) | `PASS (CI) / BRAK BINARKI LOKALNIE` | Zielone w CI (`gitleaks/gitleaks-action@v2` po poprawkach `.gitleaks.toml`); lokalnie brak CLI `gitleaks` |
 | `G2` (`git check-ignore`) | `PASS` | `.env`, `data/test.db`, `output/x.png` ignorowane przez `.gitignore`; `.env.example` ma puste `PLK_API_KEY=` |
@@ -79,6 +104,9 @@
 | `G9` (`tests/integration/test_poller_e2e.py`) | `PASS` | `3 passed` (`429`/`5xx`, quota exhaustion `91st`/`901st`, restart recovery w ramach `pytest -v`) |
 | `G10` (`Dockerfile` & `docker-compose.yml`) | `PASS (CI build) / DO DOMKNIĘCIA LOKALNIE` | `docker build` przechodzi w CI (`docker-build-check`); lokalnie brak CLI `docker` do weryfikacji runtime `docker compose --profile demo` (`UID 10001`, `read_only`, `/health`) |
 | Live PKP PLK API + Swagger v1 | `PASS` | `swagger.json` (200), `/data-version` (200), `/dictionaries/stations` (200, `stationId=33506` = `Warszawa Zachodnia`), `/dictionaries/carriers` (200), `/operations` (200), `/operations/statistics` (200) oraz live oneshot CLI (`stats.json`, `summary_card.png`, `tweet.txt`) |
+| Demo report CLI (`--demo --once --generate-daily-report`) | `PASS` | Wygenerowano świeży `output/daily_stats/2026-12-17/stats.json` (`generated_at_utc: 2026-12-17T21:26:43Z`, `total_runs: 3`, bez zapytań do żywego API) i skopiowano do `site_dist/stats.json` |
+| Weryfikacja Kroku 2 w przeglądarce (`site_dist/` + syntetyczna baza 11 dni) | `PASS` | Baner `TRYB DEMO` (`demo_mode: true`) / `TRYB LIVE` (`false`), 4 kafelki zgodne z JSON, wykres SVG (3 wskaźniki, luki dni bez interpolacji, 1 punkt + komunikat przy 1 dniu), metodologia, filtr tras, paragon PNG (pobranie `paragon-opoznienia-WAW-KRK-IC1300-2026-12-17.png`); sonda XSS `<img src=x onerror=alert(1)>` wyświetlona jako zwykły tekst (`0` elementów `<img>`, brak `alert`) |
+| Weryfikacja `site_dist/` (HTTP + bezpieczeństwo DOM, Krok 1) | `PASS` | Lokalny `http.server` zwrócił `200` dla `/`, `/styles.css`, `/app.js`, `/stats.json`; skan `site_dist/index.html` i `site_dist/app.js` wykazał `0` użyć `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`/`eval` |
 
 ---
 
@@ -88,6 +116,7 @@
 - **Lokalna / docelowa weryfikacja runtime `docker compose` (`G10`):** CI weryfikuje sam build obrazu (`docker build -t plk-monitor:ci .`), natomiast pełny test uruchomienia `docker compose --profile demo` / `--profile live` (`id -u == 10001`, `read_only: true`, zapis SQLite WAL i kart PNG na wolumenach, `/health`) pozostaje do wykonania na hoście z uruchomionym Dockerem.
 - **Soak test 24h na żywym API i tag wydania:** obserwacja pracy ciągłej pod realnym ruchem (w tym ewentualnych rzeczywistych odpowiedzi `HTTP 410 Gone` / `429 Retry-After` oraz automatycznego generowania raportu o `23:15 Europe/Warsaw`) oraz utworzenie tagu wydania (np. `v0.1.0-mvp`).
 - **Zależność `fastapi/testclient.py` (`StarletteDeprecationWarning`):** kosmetyczne ostrzeżenie z zewnętrznego pakietu przy użyciu `httpx` w testach — do weryfikacji przy przyszłej aktualizacji `fastapi`/`starlette`.
+- **Znane ograniczenia eksportu WWW (Krok 2):** (1) baza nie zapisuje trybu — `demo_mode` w `stats.json` pochodzi z ustawień/flagi `--demo` w momencie eksportu, więc **nie należy mieszać danych demo i live w jednym pliku SQLite** (do rozważenia: zapis trybu w `poller_state`); (2) `UNIQUE (route_id, operating_date, data_version)` w `delay_snapshots` pozwala zapisać tylko jeden kurs na trasę i wersję danych, więc kolejny kurs tej samej trasy w tej samej wersji nadpisuje poprzedni; (3) historia w demo ma obecnie tylko `1` dzień (dane demo zapisane jednego dnia), więc wykres trendu pokazuje jeden punkt.
 
 ---
 

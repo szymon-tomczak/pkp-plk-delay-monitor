@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "demo_mode": true,
+  "generated_at_utc": "2026-12-17T21:36:48Z",
+  "operating_date": "2026-12-17",
+  "methodology": {
+    "on_time_threshold_minutes": 5,
+    "monitored_stations": 3,
+    "monitored_routes": 3,
+    "counting_unit": "unikalny kurs w danym dniu operacyjnym",
+    "course_key": [
+      "route_key",
+      "operating_date",
+      "schedule_id",
+      "order_id"
+    ],
+    "delay_basis": "ostatni zapis kursu danego dnia; wcześniejsze przyjazdy liczone jako 0 min",
+    "history_window_days": 14,
+    "notes": [
+      "Kurs punktualny: opóźnienie <= 5 min. Kurs odwołany liczy się do mianownika punktualności.",
+      "Każdy kurs liczymy raz dziennie (ostatni zapis); powtórzone zapisy tego samego kursu nie zawyżają liczb.",
+      "Średnie i maksymalne opóźnienie dotyczą kursów nieodwołanych.",
+      "Dane dotyczą tylko monitorowanych stacji, nie całej sieci PKP PLK.",
+      "Historia zawiera tylko dni, dla których baza ma zapisy.",
+      "Baza przechowuje maks. jeden zapis na trasę i wersję danych, więc liczby kursów dotyczą tylko tego, co faktycznie zapisano."
+    ]
+  },
+  "summary": {
+    "unique_courses": 3,
+    "punctual_courses": 1,
+    "delayed_courses": 1,
+    "cancelled_courses": 1,
+    "punctuality_percent": 33.3,
+    "mean_delay_minutes": 13.0,
+    "max_delay_minutes": 22,
+    "total_snapshots": 3
+  },
+  "routes": [
+    {
+      "unique_courses": 1,
+      "punctual_courses": 0,
+      "delayed_courses": 1,
+      "cancelled_courses": 0,
+      "punctuality_percent": 0.0,
+      "mean_delay_minutes": 22.0,
+      "max_delay_minutes": 22,
+      "total_snapshots": 1,
+      "route_key": "WAW-KRK-IC1300",
+      "train_number": "IC 1300",
+      "carrier_code": "IC",
+      "station_name": "Warszawa Zachodnia",
+      "latest_status": "Running",
+      "last_recorded_at": "2026-12-17T21:26:43Z"
+    },
+    {
+      "unique_courses": 1,
+      "punctual_courses": 1,
+      "delayed_courses": 0,
+      "cancelled_courses": 0,
+      "punctuality_percent": 100.0,
+      "mean_delay_minutes": 4.0,
+      "max_delay_minutes": 4,
+      "total_snapshots": 1,
+      "route_key": "GDN-WAW-EIP3500",
+      "train_number": "EIP 3500",
+      "carrier_code": "IC",
+      "station_name": "Gdansk Glowny (Demo)",
+      "latest_status": "Running",
+      "last_recorded_at": "2026-12-17T21:26:43Z"
+    },
+    {
+      "unique_courses": 1,
+      "punctual_courses": 0,
+      "delayed_courses": 0,
+      "cancelled_courses": 1,
+      "punctuality_percent": 0.0,
+      "mean_delay_minutes": null,
+      "max_delay_minutes": null,
+      "total_snapshots": 1,
+      "route_key": "POZ-WRO-TLK53102",
+      "train_number": "TLK 53102",
+      "carrier_code": "IC",
+      "station_name": "Poznan Glowny (Demo)",
+      "latest_status": "Cancelled",
+      "last_recorded_at": "2026-12-17T21:26:43Z"
+    }
+  ],
+  "history": [
+    {
+      "unique_courses": 3,
+      "punctual_courses": 1,
+      "delayed_courses": 1,
+      "cancelled_courses": 1,
+      "punctuality_percent": 33.3,
+      "mean_delay_minutes": 13.0,
+      "max_delay_minutes": 22,
+      "total_snapshots": 3,
+      "date": "2026-12-17"
+    }
+  ]
+}
