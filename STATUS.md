@@ -1,7 +1,7 @@
 # Status projektu: PKP PLK Train Delay & Punctuality Monitor
 
 - **Data aktualizacji:** 2026-12-17
-- **Obecny etap:** **MVP Core Complete, Live API Verified & Web Layer Step 3 (`site_dist/` + `gh-pages`)** — wdrożono `18` modułów źródłowych `src/plk_monitor/` (w tym `site_export.py` z Kroku 2 i bezpieczny publikator `site_publish.py` z Kroku 3), `15`-modułową macierz testów `tests/` (`12` unit + `3` integration, `157` testów), `9` fixtures w `fixtures/`, konteneryzację (`Dockerfile`, `docker-compose.yml`, `.dockerignore`), repozytorium Git (`main`) oraz weryfikację kontraktu na żywym API PKP PLK i `/swagger/v1/swagger.json`. Lokalne bramki jakości (`ruff check .`, `ruff format --check .`, `mypy src/`, `pytest -v`, `G2`–`G9`) przechodzą; GitHub Actions CI (`.github/workflows/ci.yml`: `lint-type-test`, `secret-scan`, `docker-build-check`) jest zielone. W Kroku 3 dodano w `site_dist/` pasek ostrzegawczy o nieaktualnych danych (`>30h` od `generated_at_utc`) oraz bezpieczny skrypt publikacji na osobną gałąź `gh-pages` (`python -m plk_monitor.site_publish`) z twardą blokadą na pliki spoza 4 statycznych plików i bez dotykania `main`.
+- **Obecny etap:** **MVP Core Complete, Live API Verified, Web Layer (`site_dist/` + `gh-pages`) & GitHub Actions LIVE Automation Ready** — wdrożono `18` modułów źródłowych `src/plk_monitor/` (w tym `site_export.py` i bezpieczny publikator `site_publish.py`), `15`-modułową macierz testów `tests/` (`12` unit + `3` integration, `158` testów), `9` fixtures w `fixtures/`, konteneryzację (`Dockerfile`, `docker-compose.yml`, `.dockerignore`), repozytorium Git (`main` + `gh-pages`), weryfikację 4 dużych węzłów w żywym API PKP PLK (`33506` Warszawa Zachodnia, `7500` Gdańsk Główny, `30601` Poznań Główny, `80416` Kraków Główny), rozdzielenie domyślnych baz SQLite dla DEMO (`monitor_demo.db`) i LIVE (`monitor_live.db`) oraz automatyczny workflow `.github/workflows/live_monitor.yml`. Lokalne bramki jakości (`ruff check .`, `ruff format --check .`, `mypy src/`, `pytest -v`, `G2`–`G9`) przechodzą; GitHub Actions CI (`.github/workflows/ci.yml`) jest zielone.
 
 ---
 
@@ -50,9 +50,10 @@
 |---|---|---|
 | `fixtures/*.json` (9 plików) | `DONE` | `data_version_v1/v2`, `operations_normal/delayed/empty_delta/statistics`, `error_410/429/503` |
 | `pyproject.toml`, `.env.example`, `.gitignore` | `DONE` | Zgodne z `BLUEPRINT.md`; `.env` ignorowany przez `.gitignore` |
-| `config.yaml` | `DONE` | `33506` = `Warszawa Zachodnia` z `/api/v1/dictionaries/stations`; `13900`/`53000` (demo) oraz `schedule_id`/`order_id` oznaczone jako Abstract/Placeholder |
-| `.gitleaks.toml` | `DONE` | Poprawione reguły i allowlisty (`^\.env\.example$`, `^BLUEPRINT\.md$`, `^tests/`) — CI `secret-scan` zielone |
+| `config.yaml` | `DONE` | Wszystkie 4 węzły zweryfikowane przez żywe `GET /api/v1/dictionaries/stations`: `33506` (`Warszawa Zachodnia`), `7500` (`Gdańsk Główny`), `30601` (`Poznań Główny`), `80416` (`Kraków Główny`); usunięto placeholdery `13900`/`53000`/`SYNTH_2026_*` |
+| `.gitleaks.toml` | `DONE` | Poprawione reguły i allowlisty (`^\.env\.example$`, `^BLUEPRINT\.md$`, `^tests/`, `site_dist/stats.json` `route_key`) — CI `secret-scan` zielone |
 | `.github/workflows/ci.yml` | `DONE` | Poprawiony workflow (`lint-type-test`, `secret-scan`, `docker-build-check`) — zielony w GitHub Actions CI |
+| `.github/workflows/live_monitor.yml` | `DONE` | Automatyzacja LIVE: cron co 30 min (`*/30 * * * *`, ~4–6 zapytań/h i ~96–144/d, poniżej limitów `90/h` i `900/d`) + `workflow_dispatch`; klucz wyłącznie z `secrets.PLK_API_KEY`; osobna baza `data/monitor_live.db` utrwalana przez `actions/cache` (z `PRAGMA wal_checkpoint(TRUNCATE)`, bez dotykania `main`); po `23:15 Europe/Warsaw` eksport `site_export` (`demo_mode: false`) i publikacja wyłącznie 4 plików na `gh-pages` przez `site_publish.py` |
 | `Dockerfile`, `.dockerignore` | `DONE` | Multi-stage `python:3.12-slim`, non-root `UID 10001`, `HEALTHCHECK`, `uvicorn --workers 1 --no-server-header` |
 | `docker-compose.yml` | `DONE` | `read_only: true`, `cap_drop: ALL`, `tmpfs /tmp`, wolumeny `plk_data`/`plk_output`, profile `demo` i `live` |
 | Git (`.git`, gałąź `main`) | `DONE` | Repo na gałęzi `main` (`origin` GitHub); `.env`, `data/`, `output/` wykluczone przez `.gitignore` |
@@ -89,7 +90,7 @@
 | `ruff check .` (`G11`) | `PASS` | `All checks passed!` (exit `0`, po Kroku 3 WWW) |
 | `ruff format --check .` (`G11`) | `PASS` | `35 files already formatted` (exit `0`) |
 | `mypy src/` (`G11`) | `PASS` | `Success: no issues found in 18 source files` (exit `0`) |
-| `pytest -v` (pełna macierz) | `PASS` | `157 passed, 1 warning in 13.55s` (po rewizji UI `site_dist/`; `StarletteDeprecationWarning` w `fastapi/testclient.py`) |
+| `pytest -v` (pełna macierz) | `PASS` | `158 passed, 1 warning in 13.70s` (po przejściu konfiguracji na prawdziwe stacje, rozdzieleniu baz DEMO/LIVE i dodaniu `live_monitor.yml`; `StarletteDeprecationWarning` w `fastapi/testclient.py`) |
 | `python -m plk_monitor.site_publish --dry-run` | `PASS` | `Dry-run OK (not pushed): app.js, index.html, stats.json, styles.css -> origin/gh-pages (operating_date=2026-12-17)` |
 | Weryfikacja w przeglądarce (Rewizja UI `site_dist/`, desktop `1280x900` + mobile `375x812`) | `PASS` | `0` błędów konsoli i sieci (`4/4` HTTP `200`); `0` poziomego przepełnienia w obu widokach; pasek statusu z `TRYB DEMO`, datą aktualizacji i dyskretnym zastrzeżeniem; filtr „Tylko opóźnione lub odwołane” (`3/3` ↔ `2/3`), wybór trasy aktualizuje podświetlenie i `<canvas>` paragonu; metodologia na samym spodzie `<main>` nad `<footer>`, wyraźny blok `ZASTRZEŻENIE` w stopce; po inspekcji mobilnej wyłączono `sticky` dla `.top-banner` przy `<=600px`; skan `site_dist/index.html` i `site_dist/app.js` potwierdził `0` użyć `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`/`eval` |
 | Weryfikacja w przeglądarce (Krok 2 fix + Krok 3 pasek `>30h`) | `PASS` | `POZ-WRO-TLK53102` wyświetla `ODWOŁANY` i `"Brak kursów nieodwołanych (brak opóźnienia do policzenia)"`; `#stale-banner` ukryty przy świeżym `stats.json` i widoczny z komunikatem `"Uwaga: dane są nieaktualne ... (ponad 30 godz., ...)"` dla daty starszej niż 30h; `0` błędów konsoli i sieci |
@@ -113,7 +114,7 @@
 
 ## 3. Co pozostaje do domknięcia
 
-- **Docelowa konfiguracja tras produkcyjnych w `config.yaml`:** `station_id="33506"` (`Warszawa Zachodnia`) jest potwierdzone przez `/api/v1/dictionaries/stations`, natomiast `13900` (`Gdansk Glowny (Demo)`) i `53000` (`Poznan Glowny (Demo)`) są nadal testowymi ID spójnymi z `fixtures/*.json` dla `--demo`, a `schedule_id` (`SYNTH_2026_*`) oraz `order_id` (`"1"`) mają status Abstract/Placeholder — przed uruchomieniem produkcyjnym należy zastąpić je docelowymi identyfikatorami z żywego API.
+- **Uruchomienie automatyzacji LIVE w GitHub Actions:** dodać sekret `PLK_API_KEY` w ustawieniach repozytorium (`Settings → Secrets and variables → Actions`), wypchnąć zmiany na `main` i uruchomić pierwszy testowy przebieg `Live Monitor & Pages Publish` (`workflow_dispatch`).
 - **Lokalna / docelowa weryfikacja runtime `docker compose` (`G10`):** CI weryfikuje sam build obrazu (`docker build -t plk-monitor:ci .`), natomiast pełny test uruchomienia `docker compose --profile demo` / `--profile live` (`id -u == 10001`, `read_only: true`, zapis SQLite WAL i kart PNG na wolumenach, `/health`) pozostaje do wykonania na hoście z uruchomionym Dockerem.
 - **Soak test 24h na żywym API i tag wydania:** obserwacja pracy ciągłej pod realnym ruchem (w tym ewentualnych rzeczywistych odpowiedzi `HTTP 410 Gone` / `429 Retry-After` oraz automatycznego generowania raportu o `23:15 Europe/Warsaw`) oraz utworzenie tagu wydania (np. `v0.1.0-mvp`).
 - **Zależność `fastapi/testclient.py` (`StarletteDeprecationWarning`):** kosmetyczne ostrzeżenie z zewnętrznego pakietu przy użyciu `httpx` w testach — do weryfikacji przy przyszłej aktualizacji `fastapi`/`starlette`.

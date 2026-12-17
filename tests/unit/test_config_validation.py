@@ -190,3 +190,39 @@ def test_yaml_extra_forbid_rejects_unknown_keys(tmp_path: Path) -> None:
     )
     with pytest.raises(ValidationError):
         load_settings(cli_overrides={"CONFIG_FILE": cfg_file}, env_file=None)
+
+
+def test_default_database_url_separates_demo_and_live(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    fixtures_dir = tmp_path / "fixtures"
+    fixtures_dir.mkdir()
+    cfg_file = _write_yaml(tmp_path / "config.yaml", "app:\n  demo_mode: false\n")
+
+    live_settings = load_settings(
+        cli_overrides={"CONFIG_FILE": cfg_file, "DEMO_MODE": False},
+        env_file=None,
+    )
+    demo_settings = load_settings(
+        cli_overrides={
+            "CONFIG_FILE": cfg_file,
+            "DEMO_MODE": True,
+            "FIXTURES_DIR": fixtures_dir,
+        },
+        env_file=None,
+    )
+    explicit_settings = load_settings(
+        cli_overrides={
+            "CONFIG_FILE": cfg_file,
+            "DEMO_MODE": False,
+            "DATABASE_URL": "sqlite:///./data/custom.db",
+        },
+        env_file=None,
+    )
+
+    assert live_settings.DATABASE_URL == "sqlite:///./data/monitor_live.db"
+    assert demo_settings.DATABASE_URL == "sqlite:///./data/monitor_demo.db"
+    assert live_settings.DATABASE_URL != demo_settings.DATABASE_URL
+    assert explicit_settings.DATABASE_URL == "sqlite:///./data/custom.db"

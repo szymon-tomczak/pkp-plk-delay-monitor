@@ -38,30 +38,28 @@ daily_report:
   on_time_threshold_minutes: 5
 
 tracked_routes:
-  # NOTE: station_id=33506 ("Warszawa Zachodnia") is verified against live GET /api/v1/dictionaries/stations.
-  # NOTE: station_id 13900 & 53000 remain Abstract/Placeholder demo IDs aligned with fixtures/operations_*.json for --demo (resolve live IDs via GET /api/v1/dictionaries/stations before production use).
-  # NOTE: schedule_id and order_id remain Abstract/Placeholder correlation fields; train_number & carrier_code also serve as local metadata fallbacks when omitted in live /api/v1/operations responses.
-  # station_id & carrier_code map directly to verified /api/v1/operations?stations=...&carriersInclude=...
+  # All station_id values below are verified against live GET /api/v1/dictionaries/stations.
+  # station_id & carrier_code map directly to /api/v1/operations?stations=...&carriersInclude=...
+  # schedule_id and order_id are omitted so live responses populate real upstream identifiers.
   # storage.py maps config route_id -> SQLite tracked_routes.route_key (surrogate tracked_routes.id is route_id FK)
-  # Validated (Python re.fullmatch, re.ASCII): route_id \A[A-Za-z0-9_-]{1,32}\Z, train_number (strip(" ") then \A(?=\S)[A-Za-z0-9 _-]{1,24}\Z), station_id \A[A-Za-z0-9_-]{1,32}\Z, schedule_id \A[A-Za-z0-9_-]{1,64}\Z, order_id \A[A-Za-z0-9_-]{1,16}\Z
+  # Validated (Python re.fullmatch, re.ASCII): route_id \A[A-Za-z0-9_-]{1,32}\Z, train_number (strip(" ") then \A(?=\S)[A-Za-z0-9 _-]{1,24}\Z), station_id \A[A-Za-z0-9_-]{1,32}\Z
   - route_id: "WAW-KRK-IC1300"
     train_number: "IC 1300"
     carrier_code: "IC"
-    station_id: "33506"               # Verified via GET /api/v1/dictionaries/stations
+    station_id: "33506"               # Verified: Warszawa Zachodnia
     station_name: "Warszawa Zachodnia"
-    schedule_id: "SYNTH_2026_1300"    # Abstract/placeholder contract field
-    order_id: "1"                     # Abstract/placeholder contract field
   - route_id: "GDN-WAW-EIP3500"
     train_number: "EIP 3500"
     carrier_code: "IC"
-    station_id: "13900"               # Abstract/placeholder demo fixture ID; resolve live ID via /dictionaries/stations
-    station_name: "Gdansk Glowny (Demo)"
-    schedule_id: "SYNTH_2026_3500"    # Abstract/placeholder contract field
-    order_id: "1"                     # Abstract/placeholder contract field
+    station_id: "7500"                # Verified: Gdańsk Główny
+    station_name: "Gdańsk Główny"
   - route_id: "POZ-WRO-TLK53102"
     train_number: "TLK 53102"
     carrier_code: "IC"
-    station_id: "53000"               # Abstract/placeholder demo fixture ID; resolve live ID via /dictionaries/stations
-    station_name: "Poznan Glowny (Demo)"
-    schedule_id: "SYNTH_2026_53102"   # Abstract/placeholder contract field
-    order_id: "1"                     # Abstract/placeholder contract field
+    station_id: "30601"               # Verified: Poznań Główny
+    station_name: "Poznań Główny"
+  - route_id: "KRK-WAW-IC3100"
+    train_number: "IC 3100"
+    carrier_code: "IC"
+    station_id: "80416"               # Verified: Kraków Główny
+    station_name: "Kraków Główny"

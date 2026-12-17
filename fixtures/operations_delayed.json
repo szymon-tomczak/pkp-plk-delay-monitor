@@ -39,7 +39,7 @@
       "trainStatus": "P",
       "stations": [
         {
-          "stationId": 13900,
+          "stationId": 7500,
           "plannedSequenceNumber": 1,
           "actualSequenceNumber": 1,
           "plannedArrival": "2026-12-17T09:10:00",
@@ -60,7 +60,7 @@
       "trainStatus": "X",
       "stations": [
         {
-          "stationId": 53000,
+          "stationId": 30601,
           "plannedSequenceNumber": 1,
           "actualSequenceNumber": 1,
           "plannedArrival": "2026-12-17T10:00:00",
@@ -73,7 +73,7 @@
   "removedTrains": [],
   "stations": {
     "33506": "Warszawa Zachodnia",
-    "13900": "Gdansk Glowny (Demo)",
-    "53000": "Poznan Glowny (Demo)"
+    "7500": "Gdańsk Główny",
+    "30601": "Poznań Główny"
   }
 }

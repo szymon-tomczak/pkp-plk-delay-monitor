@@ -28,6 +28,9 @@ from pydantic_settings import (
 
 from plk_monitor.ssrf import validate_url_static
 
+DEFAULT_LIVE_DATABASE_URL = "sqlite:///./data/monitor_live.db"
+DEFAULT_DEMO_DATABASE_URL = "sqlite:///./data/monitor_demo.db"
+
 _ROUTE_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{1,32}\Z", re.ASCII)
 _TRAIN_NUMBER_RE = re.compile(r"\A(?=\S)[A-Za-z0-9 _-]{1,24}\Z", re.ASCII)
 _STATION_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{1,32}\Z", re.ASCII)
@@ -261,7 +264,7 @@ class Settings(BaseSettings):
     ALERT_COOLDOWN_MINUTES: int = Field(default=60, ge=5, le=1440)
     ALERT_ON_CANCELLATION: bool = True
     ALERT_WEBHOOK_URL: SecretStr | None = None
-    DATABASE_URL: str = "sqlite:///./data/monitor.db"
+    DATABASE_URL: str = DEFAULT_LIVE_DATABASE_URL
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     LOG_FORMAT: Literal["json", "console"] = "json"
     API_HOST: str = "127.0.0.1"
@@ -346,6 +349,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_cross_fields(self) -> Settings:
+        if "DATABASE_URL" not in self.model_fields_set:
+            self.DATABASE_URL = (
+                DEFAULT_DEMO_DATABASE_URL if self.DEMO_MODE else DEFAULT_LIVE_DATABASE_URL
+            )
         if not self.DEMO_MODE:
             validate_url_static(str(self.PLK_API_BASE_URL), allowed_schemes=frozenset({"https"}))
         if self.PLK_RATE_LIMIT_PER_DAY < self.PLK_RATE_LIMIT_PER_HOUR:

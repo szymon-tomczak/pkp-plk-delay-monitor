@@ -153,7 +153,7 @@ async def test_mock_plk_api_client_reads_all_fixtures(project_root: Path) -> Non
     dv2 = await client.check_data_version()
     assert dv1.data_version != dv2.data_version
 
-    ops = await client.fetch_operations(stations=["33506", "13900", "53000"])
+    ops = await client.fetch_operations(stations=["33506", "7500", "30601"])
     assert len(ops.operations) == 3
     assert ops.operations[0].arrival_delay_minutes == 22
     assert ops.operations[2].status == TrainStatus.CANCELLED
