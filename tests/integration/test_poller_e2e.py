@@ -53,7 +53,7 @@ def _make_live_settings(tmp_path: Path, fixtures_dir: Path, db_path: Path) -> Se
                 route_id="GDN-WAW-EIP3500",
                 train_number="EIP 3500",
                 carrier_code="IC",
-                station_id="7500",
+                station_id="80416",
                 station_name="Gdansk Glowny -> Warszawa Centralna",
                 schedule_id="3500",
                 order_id="9003500",
@@ -62,7 +62,7 @@ def _make_live_settings(tmp_path: Path, fixtures_dir: Path, db_path: Path) -> Se
                 route_id="POZ-WRO-TLK53102",
                 train_number="TLK 53102",
                 carrier_code="IC",
-                station_id="30601",
+                station_id="83501",
                 station_name="Poznan Glowny -> Wroclaw Glowny",
                 schedule_id="53102",
                 order_id="9053102",
@@ -370,3 +370,137 @@ async def test_restart_recovery_persists_quota_cursor_and_alert_cooldown(
         assert dup_alerts == []
 
     storage2.close()
+
+
+@respx.mock
+async def test_poller_e2e_multi_train_same_station_schedule_enrichment_and_network_stats(
+    tmp_path: Path,
+    project_root: Path,
+) -> None:
+    db_path = tmp_path / "multi_train_live.db"
+    cfg_file = tmp_path / "live_config.yaml"
+    cfg_file.write_text("app:\n  demo_mode: false\n", encoding="utf-8")
+    settings = Settings(
+        DEMO_MODE=False,
+        CONFIG_FILE=cfg_file,
+        FIXTURES_DIR=project_root / "fixtures",
+        PLK_API_KEY=SecretStr("super-secret-live-key-9876543210"),
+        DATABASE_URL=f"sqlite:///{db_path.as_posix()}",
+        DAILY_STATS_OUTPUT_DIR=tmp_path / "daily_stats",
+        tracked_routes=[
+            TrackedRouteConfig(
+                route_id="ST-80416",
+                train_number="Krakow Glowny",
+                station_id="80416",
+                station_name="Kraków Główny",
+            )
+        ],
+    )
+    now = datetime(2026, 12, 17, 10, 0, 0, tzinfo=UTC)
+
+    schedules_payload = {
+        "routes": [
+            {
+                "scheduleId": 2027,
+                "orderId": 1001,
+                "name": "BIESZCZADY",
+                "carrierCode": "PR",
+                "nationalNumber": "30512",
+                "commercialCategorySymbol": "REG",
+            },
+            {
+                "scheduleId": 2027,
+                "orderId": 1002,
+                "name": None,
+                "carrierCode": "KMŁ",
+                "nationalNumber": "33402",
+                "commercialCategorySymbol": "SKA3",
+            },
+        ]
+    }
+    ops_payload = {
+        "generatedAt": "2026-12-17T10:00:00Z",
+        "dataVersion": "dv-multi-1",
+        "pagination": {"page": 1, "pageSize": 2500, "hasNextPage": False},
+        "trains": [
+            {
+                "scheduleId": 2027,
+                "orderId": 1001,
+                "operatingDate": "2026-12-17",
+                "trainStatus": "P",
+                "stations": [
+                    {"stationId": 80416, "arrivalDelayMinutes": 12, "departureDelayMinutes": 14}
+                ],
+            },
+            {
+                "scheduleId": 2027,
+                "orderId": 1002,
+                "operatingDate": "2026-12-17",
+                "trainStatus": "P",
+                "stations": [
+                    {"stationId": 80416, "arrivalDelayMinutes": 1, "departureDelayMinutes": 1}
+                ],
+            },
+        ],
+        "stations": {"80416": "Kraków Główny"},
+    }
+    stats_payload = _load_fixture(project_root, "operations_statistics.json")
+    dv_payload = _load_fixture(project_root, "data_version_v1.json")
+
+    sched_route = respx.get("https://pdp-api.plk-sa.pl/api/v1/schedules").mock(
+        return_value=httpx.Response(200, json=schedules_payload)
+    )
+    respx.get("https://pdp-api.plk-sa.pl/api/v1/data-version").mock(
+        return_value=httpx.Response(200, json=dv_payload)
+    )
+    ops_route = respx.get("https://pdp-api.plk-sa.pl/api/v1/operations").mock(
+        return_value=httpx.Response(200, json=ops_payload)
+    )
+    stats_route = respx.get("https://pdp-api.plk-sa.pl/api/v1/operations/statistics").mock(
+        return_value=httpx.Response(200, json=stats_payload)
+    )
+
+    storage = SqliteStorage(settings.DATABASE_URL)
+    storage.initialize()
+    storage.sync_tracked_routes(settings.tracked_routes)
+    cache = InMemoryTTLCache(default_ttl_seconds=60, utc_now_fn=lambda: now)
+    budgeter = DualWindowBudgeter.from_settings(storage.connection, settings, now_fn=lambda: now)
+    scheduler = AdaptiveScheduler.from_settings(settings)
+    alerts = AlertEngine.from_settings(settings, storage=storage, now_fn=lambda: now)
+
+    async with ResilientHttpClient(settings, budgeter, now_fn=lambda: now) as http_client:
+        api = LivePlkApiClient(http_client, storage=storage, tracked_routes=settings.tracked_routes)
+        poller = PollerService(
+            settings, storage, cache, budgeter, scheduler, alerts, api, now_fn=lambda: now
+        )
+
+        # First sync fetches /schedules once; second sync is cached (0 calls)
+        assert await poller.sync_schedule_metadata(now_utc=now) == 2
+        assert await poller.sync_schedule_metadata(now_utc=now) == 0
+        assert sched_route.call_count == 1
+
+        res = await poller.poll_once(now_utc=now)
+        assert res.outcome == "ok"
+        assert res.snapshots_persisted == 2
+        # No carriersInclude sent when carrier_code is omitted
+        assert "carriersInclude" not in str(ops_route.calls[0].request.url)
+
+        net = await poller.refresh_network_stats(now_utc=now)
+        assert net is not None
+        assert net.total_trains == 4200
+        assert stats_route.call_count == 1
+
+    snaps = storage.get_snapshots_for_date("2026-12-17")
+    assert len(snaps) == 2
+    by_order = {s.order_id: s for s in snaps}
+    assert by_order["1001"].train_number == "REG 30512"
+    assert by_order["1001"].train_name == "BIESZCZADY"
+    assert by_order["1001"].carrier_code == "PR"
+    assert by_order["1001"].effective_delay_minutes == 14
+    assert by_order["1002"].train_number == "SKA3 33402"
+    assert by_order["1002"].carrier_code == "KMŁ"
+
+    persisted_net = storage.get_network_stats("2026-12-17")
+    assert persisted_net is not None
+    assert persisted_net.total_trains == 4200
+    storage.close()

@@ -35,8 +35,21 @@ class DataVersionResult(BaseModel):
     operations_version: str | None = None
 
 
+class ScheduleTrainMeta(BaseModel):
+    """Cached train metadata from GET /api/v1/schedules keyed by (schedule_id, order_id)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    schedule_id: str
+    order_id: str
+    train_number: str
+    train_name: str | None = None
+    carrier_code: str | None = None
+    commercial_category: str | None = None
+
+
 class TrainOperationRecord(BaseModel):
-    """Abstract/placeholder normalized train operation DTO from /operations."""
+    """Normalized train operation DTO from /operations."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -44,6 +57,7 @@ class TrainOperationRecord(BaseModel):
     order_id: str | None = None
     operating_date: date
     train_number: str
+    train_name: str | None = None
     carrier_code: str | None = None
     station_id: str
     station_name: str
@@ -87,12 +101,14 @@ class DailyNetworkStats(BaseModel):
 
 
 class TrainSnapshot(BaseModel):
-    """Persisted delay observation for a tracked route."""
+    """Persisted delay observation for a tracked route and train course."""
 
     model_config = ConfigDict(frozen=True)
 
     route_key: str
     train_number: str
+    train_name: str | None = None
+    carrier_code: str | None = None
     station_id: str
     station_name: str
     operating_date: str

@@ -14,6 +14,9 @@
       "scheduleId": 1300,
       "orderId": 9001300,
       "trainOrderId": 9001300,
+      "trainNumber": "IC 1300",
+      "trainName": "MALINOWSKI",
+      "carrierCode": "IC",
       "operatingDate": "2026-12-17",
       "trainStatus": "P",
       "stations": [
@@ -35,11 +38,14 @@
       "scheduleId": 3500,
       "orderId": 9003500,
       "trainOrderId": 9003500,
+      "trainNumber": "KMŁ 33402",
+      "trainName": "SKA3",
+      "carrierCode": "KMŁ",
       "operatingDate": "2026-12-17",
       "trainStatus": "P",
       "stations": [
         {
-          "stationId": 7500,
+          "stationId": 80416,
           "plannedSequenceNumber": 1,
           "actualSequenceNumber": 1,
           "plannedArrival": "2026-12-17T09:10:00",
@@ -56,11 +62,14 @@
       "scheduleId": 53102,
       "orderId": 9053102,
       "trainOrderId": 9053102,
+      "trainNumber": "REG 30512",
+      "trainName": "BIESZCZADY",
+      "carrierCode": "PR",
       "operatingDate": "2026-12-17",
       "trainStatus": "X",
       "stations": [
         {
-          "stationId": 30601,
+          "stationId": 83501,
           "plannedSequenceNumber": 1,
           "actualSequenceNumber": 1,
           "plannedArrival": "2026-12-17T10:00:00",
@@ -73,7 +82,7 @@
   "removedTrains": [],
   "stations": {
     "33506": "Warszawa Zachodnia",
-    "7500": "Gdańsk Główny",
-    "30601": "Poznań Główny"
+    "80416": "Kraków Główny",
+    "83501": "Krosno"
   }
 }

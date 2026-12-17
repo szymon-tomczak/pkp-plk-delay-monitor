@@ -1,13 +1,14 @@
 {
   "schema_version": 1,
   "demo_mode": true,
-  "generated_at_utc": "2026-12-17T21:36:48Z",
-  "operating_date": "2026-12-17",
+  "generated_at_utc": "2026-12-17T23:06:58Z",
+  "operating_date": "2026-12-18",
   "methodology": {
     "on_time_threshold_minutes": 5,
-    "monitored_stations": 3,
-    "monitored_routes": 3,
-    "counting_unit": "unikalny kurs w danym dniu operacyjnym",
+    "monitored_stations": 6,
+    "monitored_routes": 6,
+    "monitored_scope": "Monitorowany obszar: Małopolska, Podkarpacie (w tym kierunek Kraków–Krosno) oraz węzeł Warszawa Zachodnia — wszyscy przewoźnicy: IC, REGIO, KMŁ i inni.",
+    "counting_unit": "unikalny kurs pociągu w danym dniu operacyjnym",
     "course_key": [
       "route_key",
       "operating_date",
@@ -18,12 +19,22 @@
     "history_window_days": 14,
     "notes": [
       "Kurs punktualny: opóźnienie <= 5 min. Kurs odwołany liczy się do mianownika punktualności.",
+      "Każdy kurs (schedule_id + order_id) na monitorowanej stacji zapisywany jest osobno — pociągi nie nadpisują się w ramach jednej wersji danych.",
       "Każdy kurs liczymy raz dziennie (ostatni zapis); powtórzone zapisy tego samego kursu nie zawyżają liczb.",
       "Średnie i maksymalne opóźnienie dotyczą kursów nieodwołanych.",
-      "Dane dotyczą tylko monitorowanych stacji, nie całej sieci PKP PLK.",
-      "Historia zawiera tylko dni, dla których baza ma zapisy.",
-      "Baza przechowuje maks. jeden zapis na trasę i wersję danych, więc liczby kursów dotyczą tylko tego, co faktycznie zapisano."
+      "Statystyki punktualności obejmują monitorowane stacje (wszyscy przewoźnicy), a osobna sekcja krajowa pochodzi z /api/v1/operations/statistics dla całej sieci.",
+      "Historia zawiera tylko dni, dla których baza ma zapisy."
     ]
+  },
+  "network_stats": {
+    "operating_date": "2026-12-18",
+    "total_trains": 4200,
+    "not_started_count": 120,
+    "in_progress_count": 270,
+    "completed_count": 3780,
+    "cancelled_count": 30,
+    "partial_cancelled_count": 5,
+    "updated_at": "2026-12-17T23:06:57Z"
   },
   "summary": {
     "unique_courses": 3,
@@ -38,22 +49,6 @@
   "routes": [
     {
       "unique_courses": 1,
-      "punctual_courses": 0,
-      "delayed_courses": 1,
-      "cancelled_courses": 0,
-      "punctuality_percent": 0.0,
-      "mean_delay_minutes": 22.0,
-      "max_delay_minutes": 22,
-      "total_snapshots": 1,
-      "route_key": "WAW-KRK-IC1300",
-      "train_number": "IC 1300",
-      "carrier_code": "IC",
-      "station_name": "Warszawa Zachodnia",
-      "latest_status": "Running",
-      "last_recorded_at": "2026-12-17T21:26:43Z"
-    },
-    {
-      "unique_courses": 1,
       "punctual_courses": 1,
       "delayed_courses": 0,
       "cancelled_courses": 0,
@@ -61,12 +56,54 @@
       "mean_delay_minutes": 4.0,
       "max_delay_minutes": 4,
       "total_snapshots": 1,
-      "route_key": "GDN-WAW-EIP3500",
-      "train_number": "EIP 3500",
-      "carrier_code": "IC",
-      "station_name": "Gdansk Glowny (Demo)",
+      "route_key": "ST-80416",
+      "train_number": "Krakow Glowny",
+      "carrier_code": null,
+      "station_name": "Kraków Główny",
       "latest_status": "Running",
-      "last_recorded_at": "2026-12-17T21:26:43Z"
+      "last_recorded_at": "2026-12-17T23:06:57Z",
+      "carriers": [
+        "KMŁ"
+      ],
+      "sample_trains": [
+        "KMŁ 33402"
+      ]
+    },
+    {
+      "unique_courses": 0,
+      "punctual_courses": 0,
+      "delayed_courses": 0,
+      "cancelled_courses": 0,
+      "punctuality_percent": null,
+      "mean_delay_minutes": null,
+      "max_delay_minutes": null,
+      "total_snapshots": 0,
+      "route_key": "ST-80630",
+      "train_number": "Tarnow",
+      "carrier_code": null,
+      "station_name": "Tarnów",
+      "latest_status": null,
+      "last_recorded_at": null,
+      "carriers": [],
+      "sample_trains": []
+    },
+    {
+      "unique_courses": 0,
+      "punctual_courses": 0,
+      "delayed_courses": 0,
+      "cancelled_courses": 0,
+      "punctuality_percent": null,
+      "mean_delay_minutes": null,
+      "max_delay_minutes": null,
+      "total_snapshots": 0,
+      "route_key": "ST-83410",
+      "train_number": "Jaslo",
+      "carrier_code": null,
+      "station_name": "Jasło",
+      "latest_status": null,
+      "last_recorded_at": null,
+      "carriers": [],
+      "sample_trains": []
     },
     {
       "unique_courses": 1,
@@ -77,12 +114,102 @@
       "mean_delay_minutes": null,
       "max_delay_minutes": null,
       "total_snapshots": 1,
-      "route_key": "POZ-WRO-TLK53102",
-      "train_number": "TLK 53102",
-      "carrier_code": "IC",
-      "station_name": "Poznan Glowny (Demo)",
+      "route_key": "ST-83501",
+      "train_number": "Krosno",
+      "carrier_code": null,
+      "station_name": "Krosno",
       "latest_status": "Cancelled",
-      "last_recorded_at": "2026-12-17T21:26:43Z"
+      "last_recorded_at": "2026-12-17T23:06:57Z",
+      "carriers": [
+        "PR"
+      ],
+      "sample_trains": [
+        "REG 30512"
+      ]
+    },
+    {
+      "unique_courses": 0,
+      "punctual_courses": 0,
+      "delayed_courses": 0,
+      "cancelled_courses": 0,
+      "punctuality_percent": null,
+      "mean_delay_minutes": null,
+      "max_delay_minutes": null,
+      "total_snapshots": 0,
+      "route_key": "ST-82669",
+      "train_number": "Rzeszow Glowny",
+      "carrier_code": null,
+      "station_name": "Rzeszów Główny",
+      "latest_status": null,
+      "last_recorded_at": null,
+      "carriers": [],
+      "sample_trains": []
+    },
+    {
+      "unique_courses": 1,
+      "punctual_courses": 0,
+      "delayed_courses": 1,
+      "cancelled_courses": 0,
+      "punctuality_percent": 0.0,
+      "mean_delay_minutes": 22.0,
+      "max_delay_minutes": 22,
+      "total_snapshots": 1,
+      "route_key": "ST-33506",
+      "train_number": "Warszawa Zachodnia",
+      "carrier_code": null,
+      "station_name": "Warszawa Zachodnia",
+      "latest_status": "Running",
+      "last_recorded_at": "2026-12-17T23:06:57Z",
+      "carriers": [
+        "IC"
+      ],
+      "sample_trains": [
+        "IC 1300"
+      ]
+    }
+  ],
+  "trains": [
+    {
+      "course_id": "ST-83501:53102:9053102",
+      "route_key": "ST-83501",
+      "station_name": "Krosno",
+      "train_number": "REG 30512",
+      "train_name": "BIESZCZADY",
+      "carrier_code": "PR",
+      "status": "Cancelled",
+      "delay_minutes": null,
+      "is_delayed": false,
+      "is_cancelled": true,
+      "snapshots_count": 1,
+      "last_recorded_at": "2026-12-17T23:06:57Z"
+    },
+    {
+      "course_id": "ST-33506:1300:9001300",
+      "route_key": "ST-33506",
+      "station_name": "Warszawa Zachodnia",
+      "train_number": "IC 1300",
+      "train_name": "MALINOWSKI",
+      "carrier_code": "IC",
+      "status": "Running",
+      "delay_minutes": 22,
+      "is_delayed": true,
+      "is_cancelled": false,
+      "snapshots_count": 1,
+      "last_recorded_at": "2026-12-17T23:06:57Z"
+    },
+    {
+      "course_id": "ST-80416:3500:9003500",
+      "route_key": "ST-80416",
+      "station_name": "Kraków Główny",
+      "train_number": "KMŁ 33402",
+      "train_name": "SKA3",
+      "carrier_code": "KMŁ",
+      "status": "Running",
+      "delay_minutes": 4,
+      "is_delayed": false,
+      "is_cancelled": false,
+      "snapshots_count": 1,
+      "last_recorded_at": "2026-12-17T23:06:57Z"
     }
   ],
   "history": [
@@ -95,7 +222,7 @@
       "mean_delay_minutes": 13.0,
       "max_delay_minutes": 22,
       "total_snapshots": 3,
-      "date": "2026-12-17"
+      "date": "2026-12-18"
     }
   ]
 }

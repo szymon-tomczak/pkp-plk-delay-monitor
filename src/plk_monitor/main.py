@@ -31,7 +31,14 @@ from plk_monitor.config import Settings, TrackedRouteConfig, load_settings, vali
 from plk_monitor.daily_stats import DailyReportGenerator, is_daily_report_due
 from plk_monitor.http_client import PlkAuthError, PlkHttpError, ResilientHttpClient
 from plk_monitor.logging_config import configure_logging
-from plk_monitor.models import OperationsDeltaPage, TrainOperationRecord, TrainSnapshot, TrainStatus
+from plk_monitor.models import (
+    DailyNetworkStats,
+    OperationsDeltaPage,
+    ScheduleTrainMeta,
+    TrainOperationRecord,
+    TrainSnapshot,
+    TrainStatus,
+)
 from plk_monitor.quota import DualWindowBudgeter, QuotaExhaustedError, RequestPurpose
 from plk_monitor.scheduler import AdaptiveScheduler, PollingMode
 from plk_monitor.storage import SqliteStorage, StorageProtocol
@@ -43,7 +50,9 @@ _LAST_DATA_VERSION_KEY = "last_data_version"
 _LAST_POLL_AT_KEY = "last_poll_at"
 _POLLING_MODE_KEY = "polling_mode"
 _LAST_DAILY_REPORT_DATE_KEY = "last_daily_report_date"
+_LAST_SCHEDULES_SYNC_KEY = "last_schedules_sync"
 _MAX_PAGES_PER_TICK = 10
+_OPERATIONS_PAGE_SIZE = 2500
 
 
 def _ensure_utc(dt: datetime | None) -> datetime:
@@ -117,12 +126,15 @@ class PollerService:
             self._routes_by_station.setdefault(route.station_id, route)
 
         self._latest_by_route: dict[str, TrainSnapshot] = {}
+        self._schedule_meta: dict[tuple[str, str], ScheduleTrainMeta] = {}
+        self._last_schedules_version: str | None = None
         self._rehydrate_latest_from_storage()
 
     def _rehydrate_latest_from_storage(self) -> None:
         existing = self._storage.get_latest_snapshots(limit=200)
         for snap in existing:
             self._latest_by_route.setdefault(snap.route_key, snap)
+        self._schedule_meta = self._storage.get_schedule_metadata_map()
 
     def _station_ids(self) -> list[str]:
         return list(dict.fromkeys(r.station_id for r in self._settings.tracked_routes))
@@ -156,14 +168,32 @@ class PollerService:
 
         status = TrainStatus.CANCELLED if record.is_cancelled else record.status
         effective_delay = max(record.arrival_delay_minutes, record.departure_delay_minutes)
+        schedule_id = record.schedule_id or route.schedule_id
+        order_id = record.order_id or route.order_id
+        meta = (
+            self._schedule_meta.get((schedule_id, order_id))
+            if schedule_id is not None and order_id is not None
+            else None
+        )
+        train_number = (
+            meta.train_number if meta is not None else (record.train_number or route.train_number)
+        )
+        train_name = meta.train_name if meta is not None and meta.train_name else record.train_name
+        carrier_code = (
+            meta.carrier_code
+            if meta is not None and meta.carrier_code
+            else (record.carrier_code or route.carrier_code)
+        )
         return TrainSnapshot(
             route_key=route.route_id,
-            train_number=record.train_number or route.train_number,
+            train_number=train_number,
+            train_name=train_name,
+            carrier_code=carrier_code,
             station_id=record.station_id,
             station_name=record.station_name or route.station_name,
             operating_date=record.operating_date.isoformat(),
-            schedule_id=record.schedule_id or route.schedule_id,
-            order_id=record.order_id or route.order_id,
+            schedule_id=schedule_id,
+            order_id=order_id,
             data_version=data_version,
             train_status=status,
             planned_arrival=_local_dt_to_utc_iso(record.planned_arrival_local, self._app_tz),
@@ -180,7 +210,65 @@ class PollerService:
         if self._bill_mock_quota:
             self._budgeter.acquire(RequestPurpose.VERSION_CHECK, now_utc=now_utc)
         result = await self._provider.check_data_version()
+        if result.schedules_version:
+            self._last_schedules_version = result.schedules_version
         return result.data_version
+
+    async def sync_schedule_metadata(
+        self,
+        *,
+        now_utc: datetime | None = None,
+        force: bool = False,
+    ) -> int:
+        """Fetch /api/v1/schedules at most once per operating date/version and cache in SQLite."""
+        current_utc = _ensure_utc(now_utc if now_utc is not None else self._now_fn())
+        today_local = current_utc.astimezone(self._app_tz).date()
+        stations = self._station_ids()
+        carriers = self._carriers_include()
+        sync_key = (
+            f"{today_local.isoformat()}:{self._last_schedules_version or 'v0'}:"
+            f"{','.join(stations)}:{','.join(carriers or [])}"
+        )
+        if (
+            not force
+            and self._schedule_meta
+            and self._storage.get_poller_state(_LAST_SCHEDULES_SYNC_KEY) == sync_key
+        ):
+            return 0
+        items = await self._provider.fetch_schedules(
+            operating_date=today_local,
+            stations=stations,
+            carriers_include=carriers,
+        )
+        if not items:
+            return 0
+        self._storage.upsert_schedule_metadata(items)
+        for item in items:
+            self._schedule_meta[(item.schedule_id, item.order_id)] = item
+        self._storage.set_poller_state(_LAST_SCHEDULES_SYNC_KEY, sync_key)
+        logger.info(
+            "Schedule metadata synchronized",
+            extra={"operating_date": today_local.isoformat(), "routes_cached": len(items)},
+        )
+        return len(items)
+
+    async def refresh_network_stats(
+        self,
+        *,
+        now_utc: datetime | None = None,
+    ) -> DailyNetworkStats | None:
+        """Fetch /api/v1/operations/statistics (1 request) and persist in SQLite."""
+        current_utc = _ensure_utc(now_utc if now_utc is not None else self._now_fn())
+        today_local = current_utc.astimezone(self._app_tz).date()
+        if self._bill_mock_quota:
+            try:
+                self._budgeter.acquire(RequestPurpose.STATISTICS, now_utc=current_utc)
+            except QuotaExhaustedError:
+                return None
+        stats = await self._provider.fetch_daily_statistics(today_local)
+        if stats is not None:
+            self._storage.upsert_network_stats(stats)
+        return stats
 
     async def _call_fetch_operations(
         self,
@@ -201,7 +289,7 @@ class PollerService:
             carriers_include=carriers_include,
             since=since,
             page=page,
-            page_size=1000,
+            page_size=_OPERATIONS_PAGE_SIZE,
         )
 
     async def _fetch_all_pages(
@@ -589,7 +677,11 @@ async def _run_cli_oneshot(
     runtime = build_runtime(settings)
     try:
         if run_once:
+            await runtime.poller.sync_schedule_metadata()
             result = await runtime.poller.poll_once()
+            network_stats: DailyNetworkStats | None = None
+            if result.outcome != "auth_error":
+                network_stats = await runtime.poller.refresh_network_stats()
             logger.info(
                 "Single poll cycle completed",
                 extra={
@@ -598,6 +690,9 @@ async def _run_cli_oneshot(
                     "snapshots_persisted": result.snapshots_persisted,
                     "alerts_triggered": result.alerts_triggered,
                     "data_version": result.data_version,
+                    "network_total_trains": (
+                        network_stats.total_trains if network_stats is not None else None
+                    ),
                 },
             )
             if result.outcome == "auth_error":

@@ -4,8 +4,9 @@ Reads ONLY the local SQLite database (opened read-only). It never imports or cal
 API client, never touches the quota ledger and never reads or writes the API key.
 
 Counting unit: one *unique course per operating day*, not one stored snapshot. The poller stores
-a new ``delay_snapshots`` row for every new upstream ``data_version``, so a single train usually has
-many rows per day. Counting rows would massively over-weight long-running or often-updated trains.
+a new ``delay_snapshots`` row for every new upstream ``data_version`` and train course
+(``schedule_id`` + ``order_id``), so a single train usually has many rows per day. Counting rows
+would massively over-weight long-running or often-updated trains.
 """
 
 from __future__ import annotations
@@ -31,6 +32,12 @@ DEFAULT_OUTPUT_PATH = Path("site_dist") / "stats.json"
 MIN_HISTORY_DAYS = 7
 MAX_HISTORY_DAYS = 14
 DEFAULT_HISTORY_DAYS = 14
+MAX_EXPORTED_TRAINS = 250
+
+MONITORED_SCOPE_DESCRIPTION = (
+    "Monitorowany obszar: Małopolska, Podkarpacie (w tym kierunek Kraków–Krosno) "
+    "oraz węzeł Warszawa Zachodnia — wszyscy przewoźnicy: IC, REGIO, KMŁ i inni."
+)
 
 _CANCELLED = "Cancelled"
 
@@ -47,6 +54,7 @@ class Methodology(BaseModel):
     on_time_threshold_minutes: int
     monitored_stations: int
     monitored_routes: int
+    monitored_scope: str = MONITORED_SCOPE_DESCRIPTION
     counting_unit: str
     course_key: list[str]
     delay_basis: str
@@ -70,7 +78,7 @@ class Aggregate(BaseModel):
 
 
 class RouteStats(Aggregate):
-    """Per-route aggregate for the operating date (every active tracked route is listed)."""
+    """Per-station/route aggregate for the operating date (every active tracked route is listed)."""
 
     route_key: str
     train_number: str
@@ -78,6 +86,42 @@ class RouteStats(Aggregate):
     station_name: str
     latest_status: str | None
     last_recorded_at: str | None
+    carriers: list[str] = Field(default_factory=list)
+    sample_trains: list[str] = Field(default_factory=list)
+
+
+class TrainCourseStats(BaseModel):
+    """Per-train unique course record exported for the monitored stations."""
+
+    model_config = ConfigDict(frozen=True)
+
+    course_id: str
+    route_key: str
+    station_name: str
+    train_number: str
+    train_name: str | None = None
+    carrier_code: str | None = None
+    status: str
+    delay_minutes: int | None
+    is_delayed: bool
+    is_cancelled: bool
+    snapshots_count: int = Field(ge=1)
+    last_recorded_at: str
+
+
+class NetworkStatsExport(BaseModel):
+    """Nationwide daily statistics from /api/v1/operations/statistics (persisted in SQLite)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    operating_date: str
+    total_trains: int = Field(ge=0)
+    not_started_count: int | None = None
+    in_progress_count: int | None = None
+    completed_count: int | None = None
+    cancelled_count: int = Field(ge=0)
+    partial_cancelled_count: int | None = None
+    updated_at: str | None = None
 
 
 class HistoryDay(Aggregate):
@@ -96,8 +140,10 @@ class SiteStats(BaseModel):
     generated_at_utc: str
     operating_date: str
     methodology: Methodology
+    network_stats: NetworkStatsExport | None = None
     summary: Aggregate
     routes: list[RouteStats]
+    trains: list[TrainCourseStats] = Field(default_factory=list)
     history: list[HistoryDay]
 
 
@@ -105,9 +151,13 @@ class SiteStats(BaseModel):
 class _SnapshotRow:
     row_id: int
     route_key: str
+    station_name: str
     operating_date: str
     schedule_id: str
     order_id: str
+    train_number: str
+    train_name: str | None
+    carrier_code: str | None
     status: str
     delay_minutes: int
     recorded_at: str
@@ -121,13 +171,23 @@ class _SnapshotRow:
         return (self.recorded_at, self.row_id)
 
 
+def _collapse_courses(
+    rows: Sequence[_SnapshotRow],
+) -> tuple[dict[tuple[str, str, str, str], _SnapshotRow], dict[tuple[str, str, str, str], int]]:
+    latest: dict[tuple[str, str, str, str], _SnapshotRow] = {}
+    counts: dict[tuple[str, str, str, str], int] = {}
+    for row in rows:
+        key = row.course_key
+        counts[key] = counts.get(key, 0) + 1
+        current = latest.get(key)
+        if current is None or row.recency > current.recency:
+            latest[key] = row
+    return latest, counts
+
+
 def _aggregate(rows: Sequence[_SnapshotRow], threshold: int) -> Aggregate:
     """Collapse snapshot rows into unique courses (latest snapshot wins) and aggregate them."""
-    latest: dict[tuple[str, str, str, str], _SnapshotRow] = {}
-    for row in rows:
-        current = latest.get(row.course_key)
-        if current is None or row.recency > current.recency:
-            latest[row.course_key] = row
+    latest, _ = _collapse_courses(rows)
 
     punctual = delayed = cancelled = 0
     delays: list[int] = []
@@ -155,30 +215,108 @@ def _aggregate(rows: Sequence[_SnapshotRow], threshold: int) -> Aggregate:
     )
 
 
+def _build_train_courses(
+    rows: Sequence[_SnapshotRow],
+    threshold: int,
+    *,
+    max_items: int = MAX_EXPORTED_TRAINS,
+) -> list[TrainCourseStats]:
+    """Build sorted list of individual observed train courses for the operating date."""
+    latest, counts = _collapse_courses(rows)
+    items: list[tuple[int, int, str, TrainCourseStats]] = []
+
+    for key, course in latest.items():
+        is_cancelled = course.status == _CANCELLED
+        delay = None if is_cancelled else max(0, course.delay_minutes)
+        is_delayed = (not is_cancelled) and (delay is not None and delay > threshold)
+        severity = 3 if is_cancelled else (2 if is_delayed else 1)
+        course_id = f"{course.route_key}:{course.schedule_id or '0'}:{course.order_id or '0'}"
+        items.append(
+            (
+                severity,
+                delay if delay is not None else -1,
+                course.train_number,
+                TrainCourseStats(
+                    course_id=course_id,
+                    route_key=course.route_key,
+                    station_name=course.station_name,
+                    train_number=course.train_number,
+                    train_name=course.train_name,
+                    carrier_code=course.carrier_code,
+                    status=course.status,
+                    delay_minutes=delay,
+                    is_delayed=is_delayed,
+                    is_cancelled=is_cancelled,
+                    snapshots_count=counts[key],
+                    last_recorded_at=course.recorded_at,
+                ),
+            )
+        )
+
+    items.sort(key=lambda entry: (-entry[0], -entry[1], entry[2], entry[3].station_name))
+    return [entry[3] for entry in items[:max_items]]
+
+
+def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    rows = conn.execute(f"PRAGMA table_info({table_name});").fetchall()
+    return {str(r[1]) for r in rows}
+
+
+def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?;",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
 def _fetch_snapshot_rows(
     conn: sqlite3.Connection, start_date: str, end_date: str
 ) -> list[_SnapshotRow]:
-    cursor = conn.execute(
+    cols = _table_columns(conn, "delay_snapshots")
+    has_rich_cols = {"train_number", "train_name", "carrier_code"}.issubset(cols)
+    query = (
         """
-        SELECT ds.id, tr.route_key, ds.operating_date, ds.schedule_id, ds.order_id,
+        SELECT ds.id, tr.route_key, tr.station_name, ds.operating_date,
+               ds.schedule_id, ds.order_id,
+               COALESCE(NULLIF(ds.train_number, ''), tr.train_number) AS train_number,
+               ds.train_name AS train_name,
+               COALESCE(ds.carrier_code, tr.carrier_code) AS carrier_code,
                ds.train_status, ds.effective_delay_minutes, ds.recorded_at
         FROM delay_snapshots ds
         JOIN tracked_routes tr ON tr.id = ds.route_id
         WHERE ds.operating_date BETWEEN ? AND ?
         ORDER BY ds.operating_date ASC, ds.recorded_at ASC, ds.id ASC;
-        """,
-        (start_date, end_date),
+        """
+        if has_rich_cols
+        else """
+        SELECT ds.id, tr.route_key, tr.station_name, ds.operating_date,
+               ds.schedule_id, ds.order_id,
+               tr.train_number AS train_number,
+               NULL AS train_name,
+               tr.carrier_code AS carrier_code,
+               ds.train_status, ds.effective_delay_minutes, ds.recorded_at
+        FROM delay_snapshots ds
+        JOIN tracked_routes tr ON tr.id = ds.route_id
+        WHERE ds.operating_date BETWEEN ? AND ?
+        ORDER BY ds.operating_date ASC, ds.recorded_at ASC, ds.id ASC;
+        """
     )
+    cursor = conn.execute(query, (start_date, end_date))
     return [
         _SnapshotRow(
             row_id=int(r[0]),
             route_key=str(r[1]),
-            operating_date=str(r[2]),
-            schedule_id=str(r[3]) if r[3] is not None else "",
-            order_id=str(r[4]) if r[4] is not None else "",
-            status=str(r[5]),
-            delay_minutes=int(r[6]),
-            recorded_at=str(r[7]),
+            station_name=str(r[2]),
+            operating_date=str(r[3]),
+            schedule_id=str(r[4]) if r[4] is not None else "",
+            order_id=str(r[5]) if r[5] is not None else "",
+            train_number=str(r[6]) if r[6] is not None else "",
+            train_name=str(r[7]) if r[7] is not None else None,
+            carrier_code=str(r[8]) if r[8] is not None else None,
+            status=str(r[9]),
+            delay_minutes=int(r[10]),
+            recorded_at=str(r[11]),
         )
         for r in cursor.fetchall()
     ]
@@ -197,6 +335,35 @@ def _fetch_active_routes(conn: sqlite3.Connection) -> list[tuple[str, str, str |
         (str(r[0]), str(r[1]), (str(r[2]) if r[2] is not None else None), str(r[3]), str(r[4]))
         for r in cursor.fetchall()
     ]
+
+
+def _fetch_network_stats(
+    conn: sqlite3.Connection,
+    operating_date: str,
+) -> NetworkStatsExport | None:
+    if not _table_exists(conn, "daily_network_stats"):
+        return None
+    row = conn.execute(
+        """
+        SELECT operating_date, total_trains, not_started_count, in_progress_count,
+               completed_count, cancelled_count, partial_cancelled_count, updated_at
+        FROM daily_network_stats
+        WHERE operating_date = ?;
+        """,
+        (operating_date,),
+    ).fetchone()
+    if row is None:
+        return None
+    return NetworkStatsExport(
+        operating_date=str(row[0]),
+        total_trains=int(row[1]),
+        not_started_count=int(row[2]) if row[2] is not None else None,
+        in_progress_count=int(row[3]) if row[3] is not None else None,
+        completed_count=int(row[4]) if row[4] is not None else None,
+        cancelled_count=int(row[5]),
+        partial_cancelled_count=int(row[6]) if row[6] is not None else None,
+        updated_at=str(row[7]) if row[7] is not None else None,
+    )
 
 
 def build_site_stats(
@@ -230,6 +397,11 @@ def build_site_stats(
         route_rows = rows_by_route.get(route_key, [])
         newest = max(route_rows, key=lambda r: r.recency) if route_rows else None
         agg = _aggregate(route_rows, on_time_threshold_minutes)
+        latest_courses, _ = _collapse_courses(route_rows)
+        carriers = sorted({c.carrier_code for c in latest_courses.values() if c.carrier_code})
+        sample_trains = sorted({c.train_number for c in latest_courses.values() if c.train_number})[
+            :8
+        ]
         routes.append(
             RouteStats(
                 **agg.model_dump(),
@@ -239,8 +411,13 @@ def build_site_stats(
                 station_name=station_name,
                 latest_status=newest.status if newest else None,
                 last_recorded_at=newest.recorded_at if newest else None,
+                carriers=carriers,
+                sample_trains=sample_trains,
             )
         )
+
+    trains = _build_train_courses(today_rows, on_time_threshold_minutes)
+    network_stats = _fetch_network_stats(conn, day_str)
 
     rows_by_day: dict[str, list[_SnapshotRow]] = {}
     for row in rows:
@@ -254,20 +431,22 @@ def build_site_stats(
         on_time_threshold_minutes=on_time_threshold_minutes,
         monitored_stations=len(stations),
         monitored_routes=len(active_routes),
-        counting_unit="unikalny kurs w danym dniu operacyjnym",
+        monitored_scope=MONITORED_SCOPE_DESCRIPTION,
+        counting_unit="unikalny kurs pociągu w danym dniu operacyjnym",
         course_key=["route_key", "operating_date", "schedule_id", "order_id"],
         delay_basis="ostatni zapis kursu danego dnia; wcześniejsze przyjazdy liczone jako 0 min",
         history_window_days=history_days,
         notes=[
             f"Kurs punktualny: opóźnienie <= {on_time_threshold_minutes} min. "
             "Kurs odwołany liczy się do mianownika punktualności.",
+            "Każdy kurs (schedule_id + order_id) na monitorowanej stacji zapisywany jest osobno "
+            "— pociągi nie nadpisują się w ramach jednej wersji danych.",
             "Każdy kurs liczymy raz dziennie (ostatni zapis); "
             "powtórzone zapisy tego samego kursu nie zawyżają liczb.",
             "Średnie i maksymalne opóźnienie dotyczą kursów nieodwołanych.",
-            "Dane dotyczą tylko monitorowanych stacji, nie całej sieci PKP PLK.",
+            "Statystyki punktualności obejmują monitorowane stacje (wszyscy przewoźnicy), "
+            "a osobna sekcja krajowa pochodzi z /api/v1/operations/statistics dla całej sieci.",
             "Historia zawiera tylko dni, dla których baza ma zapisy.",
-            "Baza przechowuje maks. jeden zapis na trasę i wersję danych, "
-            "więc liczby kursów dotyczą tylko tego, co faktycznie zapisano.",
         ],
     )
     return SiteStats(
@@ -276,8 +455,10 @@ def build_site_stats(
         generated_at_utc=generated.strftime("%Y-%m-%dT%H:%M:%SZ"),
         operating_date=day_str,
         methodology=methodology,
+        network_stats=network_stats,
         summary=_aggregate(today_rows, on_time_threshold_minutes),
         routes=routes,
+        trains=trains,
         history=history,
     )
 
@@ -377,8 +558,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 __all__ = [
+    "MONITORED_SCOPE_DESCRIPTION",
+    "NetworkStatsExport",
     "SiteExportError",
     "SiteStats",
+    "TrainCourseStats",
     "build_site_stats",
     "export_site_stats",
     "main",

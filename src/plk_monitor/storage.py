@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Protocol
 
 from plk_monitor.config import TrackedRouteConfig
-from plk_monitor.models import AlertEvent, AlertType, TrainSnapshot, TrainStatus
+from plk_monitor.models import (
+    AlertEvent,
+    AlertType,
+    DailyNetworkStats,
+    ScheduleTrainMeta,
+    TrainSnapshot,
+    TrainStatus,
+)
 
 _STARTUP_PRAGMAS = (
     "PRAGMA journal_mode = WAL;",
@@ -17,7 +25,34 @@ _STARTUP_PRAGMAS = (
     "PRAGMA temp_store = MEMORY;",
 )
 
-_SCHEMA_DDL = """
+_DELAY_SNAPSHOTS_DDL = """
+CREATE TABLE IF NOT EXISTS delay_snapshots (
+    id                        INTEGER PRIMARY KEY AUTOINCREMENT,
+    route_id                  INTEGER NOT NULL REFERENCES tracked_routes(id) ON DELETE CASCADE,
+    operating_date            TEXT NOT NULL,
+    schedule_id               TEXT NOT NULL DEFAULT '',
+    order_id                  TEXT NOT NULL DEFAULT '',
+    train_number              TEXT NOT NULL DEFAULT '',
+    train_name                TEXT,
+    carrier_code              TEXT,
+    data_version              TEXT NOT NULL,
+    train_status              TEXT NOT NULL CHECK (
+        train_status IN ('Scheduled', 'Running', 'Completed', 'Cancelled')
+    ),
+    planned_arrival           TEXT,
+    actual_arrival            TEXT,
+    arrival_delay_minutes     INTEGER NOT NULL DEFAULT 0 CHECK (arrival_delay_minutes >= -120),
+    planned_departure         TEXT,
+    actual_departure          TEXT,
+    departure_delay_minutes   INTEGER NOT NULL DEFAULT 0 CHECK (departure_delay_minutes >= -120),
+    effective_delay_minutes   INTEGER NOT NULL,
+    recorded_at               TEXT NOT NULL,
+    UNIQUE (route_id, operating_date, data_version, schedule_id, order_id)
+);
+"""
+
+_SCHEMA_DDL = (
+    """
 CREATE TABLE IF NOT EXISTS tracked_routes (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     route_key       TEXT NOT NULL UNIQUE,
@@ -31,32 +66,39 @@ CREATE TABLE IF NOT EXISTS tracked_routes (
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS delay_snapshots (
-    id                        INTEGER PRIMARY KEY AUTOINCREMENT,
-    route_id                  INTEGER NOT NULL REFERENCES tracked_routes(id) ON DELETE CASCADE,
-    operating_date            TEXT NOT NULL,
-    schedule_id               TEXT,
-    order_id                  TEXT,
-    data_version              TEXT NOT NULL,
-    train_status              TEXT NOT NULL CHECK (
-        train_status IN ('Scheduled', 'Running', 'Completed', 'Cancelled')
-    ),
-    planned_arrival           TEXT,
-    actual_arrival            TEXT,
-    arrival_delay_minutes     INTEGER NOT NULL DEFAULT 0 CHECK (arrival_delay_minutes >= -120),
-    planned_departure         TEXT,
-    actual_departure          TEXT,
-    departure_delay_minutes   INTEGER NOT NULL DEFAULT 0 CHECK (departure_delay_minutes >= -120),
-    effective_delay_minutes   INTEGER NOT NULL,
-    recorded_at               TEXT NOT NULL,
-    UNIQUE (route_id, operating_date, data_version)
-);
-
+"""
+    + _DELAY_SNAPSHOTS_DDL
+    + """
 CREATE INDEX IF NOT EXISTS idx_delay_snapshots_date_route
     ON delay_snapshots (operating_date, route_id, recorded_at DESC);
 CREATE INDEX IF NOT EXISTS idx_delay_snapshots_recorded_at
     ON delay_snapshots (recorded_at DESC);
+CREATE INDEX IF NOT EXISTS idx_delay_snapshots_date_course
+    ON delay_snapshots (operating_date, route_id, schedule_id, order_id);
+
+CREATE TABLE IF NOT EXISTS schedule_metadata (
+    schedule_id         TEXT NOT NULL,
+    order_id            TEXT NOT NULL,
+    train_number        TEXT NOT NULL,
+    train_name          TEXT,
+    carrier_code        TEXT,
+    commercial_category TEXT,
+    updated_at          TEXT NOT NULL,
+    PRIMARY KEY (schedule_id, order_id)
+);
+
+CREATE TABLE IF NOT EXISTS daily_network_stats (
+    operating_date          TEXT PRIMARY KEY,
+    total_trains            INTEGER NOT NULL CHECK (total_trains >= 0),
+    on_time_count           INTEGER NOT NULL DEFAULT 0 CHECK (on_time_count >= 0),
+    delayed_count           INTEGER NOT NULL DEFAULT 0 CHECK (delayed_count >= 0),
+    cancelled_count         INTEGER NOT NULL DEFAULT 0 CHECK (cancelled_count >= 0),
+    not_started_count       INTEGER,
+    in_progress_count       INTEGER,
+    completed_count         INTEGER,
+    partial_cancelled_count INTEGER,
+    updated_at              TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS sent_alerts (
     id                      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,6 +135,7 @@ CREATE TABLE IF NOT EXISTS poller_state (
     updated_at  TEXT NOT NULL
 );
 """
+)
 
 
 def utc_now_iso() -> str:
@@ -125,6 +168,10 @@ class StorageProtocol(Protocol):
         offset: int = 0,
     ) -> list[TrainSnapshot]: ...
     def get_snapshots_for_date(self, operating_date: str) -> list[TrainSnapshot]: ...
+    def upsert_schedule_metadata(self, items: Sequence[ScheduleTrainMeta]) -> None: ...
+    def get_schedule_metadata_map(self) -> dict[tuple[str, str], ScheduleTrainMeta]: ...
+    def upsert_network_stats(self, stats: DailyNetworkStats) -> None: ...
+    def get_network_stats(self, operating_date: str) -> DailyNetworkStats | None: ...
     def has_active_alert_cooldown(
         self,
         route_key: str,
@@ -165,12 +212,137 @@ class SqliteStorage:
         return self._conn
 
     def initialize(self) -> None:
-        """Create schema tables and indexes idempotently."""
+        """Create schema tables and indexes idempotently, migrating legacy delay_snapshots."""
         self._conn.executescript(_SCHEMA_DDL)
+        self._migrate_delay_snapshots_if_needed()
+
+    def _migrate_delay_snapshots_if_needed(self) -> None:
+        """Upgrade legacy delay_snapshots table to include (schedule_id, order_id) uniqueness
+        and per-snapshot train metadata columns without losing existing rows.
+        """
+        ddl_row = self._conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'delay_snapshots';"
+        ).fetchone()
+        if ddl_row is None or ddl_row["sql"] is None:
+            return
+        ddl = str(ddl_row["sql"])
+        cols = {
+            str(r["name"])
+            for r in self._conn.execute("PRAGMA table_info(delay_snapshots);").fetchall()
+        }
+        has_new_unique = "UNIQUE (route_id, operating_date, data_version, schedule_id, order_id)"
+        has_new_cols = {"train_number", "train_name", "carrier_code"}.issubset(cols)
+        if has_new_unique in ddl and has_new_cols:
+            return
+
+        copy_sql = (
+            """
+            INSERT OR REPLACE INTO delay_snapshots_new (
+                id, route_id, operating_date, schedule_id, order_id,
+                train_number, train_name, carrier_code, data_version,
+                train_status, planned_arrival, actual_arrival, arrival_delay_minutes,
+                planned_departure, actual_departure, departure_delay_minutes,
+                effective_delay_minutes, recorded_at
+            )
+            SELECT
+                ds.id,
+                ds.route_id,
+                ds.operating_date,
+                COALESCE(ds.schedule_id, ''),
+                COALESCE(ds.order_id, ''),
+                COALESCE(NULLIF(ds.train_number, ''), tr.train_number, ''),
+                ds.train_name,
+                COALESCE(ds.carrier_code, tr.carrier_code),
+                ds.data_version,
+                ds.train_status,
+                ds.planned_arrival,
+                ds.actual_arrival,
+                ds.arrival_delay_minutes,
+                ds.planned_departure,
+                ds.actual_departure,
+                ds.departure_delay_minutes,
+                ds.effective_delay_minutes,
+                ds.recorded_at
+            FROM delay_snapshots ds
+            LEFT JOIN tracked_routes tr ON tr.id = ds.route_id;
+            """
+            if has_new_cols
+            else """
+            INSERT OR REPLACE INTO delay_snapshots_new (
+                id, route_id, operating_date, schedule_id, order_id,
+                train_number, train_name, carrier_code, data_version,
+                train_status, planned_arrival, actual_arrival, arrival_delay_minutes,
+                planned_departure, actual_departure, departure_delay_minutes,
+                effective_delay_minutes, recorded_at
+            )
+            SELECT
+                ds.id,
+                ds.route_id,
+                ds.operating_date,
+                COALESCE(ds.schedule_id, ''),
+                COALESCE(ds.order_id, ''),
+                COALESCE(tr.train_number, ''),
+                NULL,
+                tr.carrier_code,
+                ds.data_version,
+                ds.train_status,
+                ds.planned_arrival,
+                ds.actual_arrival,
+                ds.arrival_delay_minutes,
+                ds.planned_departure,
+                ds.actual_departure,
+                ds.departure_delay_minutes,
+                ds.effective_delay_minutes,
+                ds.recorded_at
+            FROM delay_snapshots ds
+            LEFT JOIN tracked_routes tr ON tr.id = ds.route_id;
+            """
+        )
+
+        self._conn.execute("PRAGMA foreign_keys = OFF;")
+        try:
+            self._conn.execute("BEGIN IMMEDIATE;")
+            try:
+                self._conn.execute("DROP TABLE IF EXISTS delay_snapshots_new;")
+                self._conn.execute(
+                    _DELAY_SNAPSHOTS_DDL.replace(
+                        "CREATE TABLE IF NOT EXISTS delay_snapshots",
+                        "CREATE TABLE delay_snapshots_new",
+                        1,
+                    )
+                )
+                self._conn.execute(copy_sql)
+                self._conn.execute("DROP TABLE delay_snapshots;")
+                self._conn.execute("ALTER TABLE delay_snapshots_new RENAME TO delay_snapshots;")
+                self._conn.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_delay_snapshots_date_route
+                        ON delay_snapshots (operating_date, route_id, recorded_at DESC);
+                    """
+                )
+                self._conn.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_delay_snapshots_recorded_at
+                        ON delay_snapshots (recorded_at DESC);
+                    """
+                )
+                self._conn.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_delay_snapshots_date_course
+                        ON delay_snapshots (operating_date, route_id, schedule_id, order_id);
+                    """
+                )
+                self._conn.execute("COMMIT;")
+            except Exception:
+                self._conn.execute("ROLLBACK;")
+                raise
+        finally:
+            self._conn.execute("PRAGMA foreign_keys = ON;")
 
     def sync_tracked_routes(self, routes: list[TrackedRouteConfig]) -> None:
-        """Idempotently upsert tracked_routes from config.yaml."""
+        """Idempotently upsert tracked_routes from config.yaml and deactivate removed ones."""
         now = utc_now_iso()
+        active_keys = [route.route_id for route in routes]
         self._conn.execute("BEGIN IMMEDIATE;")
         try:
             for route in routes:
@@ -202,6 +374,24 @@ class SqliteStorage:
                         now,
                     ),
                 )
+            if active_keys:
+                active_set = set(active_keys)
+                existing_active = [
+                    str(row["route_key"])
+                    for row in self._conn.execute(
+                        "SELECT route_key FROM tracked_routes WHERE is_active = 1;"
+                    ).fetchall()
+                ]
+                for stale_key in existing_active:
+                    if stale_key not in active_set:
+                        self._conn.execute(
+                            """
+                            UPDATE tracked_routes
+                            SET is_active = 0, updated_at = ?
+                            WHERE route_key = ?;
+                            """,
+                            (now, stale_key),
+                        )
             self._conn.execute("COMMIT;")
         except Exception:
             self._conn.execute("ROLLBACK;")
@@ -217,19 +407,28 @@ class SqliteStorage:
         return int(row["id"])
 
     def upsert_snapshot(self, snapshot: TrainSnapshot) -> None:
-        """Insert or update a delay snapshot for (route_id, operating_date, data_version)."""
+        """Insert or update a delay snapshot for
+        (route_id, operating_date, data_version, schedule_id, order_id).
+        """
+        schedule_id = snapshot.schedule_id or ""
+        order_id = snapshot.order_id or ""
         self._conn.execute("BEGIN IMMEDIATE;")
         try:
             route_db_id = self._get_route_db_id(snapshot.route_key)
             self._conn.execute(
                 """
                 INSERT INTO delay_snapshots (
-                    route_id, operating_date, schedule_id, order_id, data_version,
+                    route_id, operating_date, schedule_id, order_id,
+                    train_number, train_name, carrier_code, data_version,
                     train_status, planned_arrival, actual_arrival, arrival_delay_minutes,
                     planned_departure, actual_departure, departure_delay_minutes,
                     effective_delay_minutes, recorded_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (route_id, operating_date, data_version) DO UPDATE SET
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (route_id, operating_date, data_version, schedule_id, order_id)
+                DO UPDATE SET
+                    train_number = excluded.train_number,
+                    train_name = excluded.train_name,
+                    carrier_code = excluded.carrier_code,
                     train_status = excluded.train_status,
                     actual_arrival = excluded.actual_arrival,
                     arrival_delay_minutes = excluded.arrival_delay_minutes,
@@ -241,8 +440,11 @@ class SqliteStorage:
                 (
                     route_db_id,
                     snapshot.operating_date,
-                    snapshot.schedule_id,
-                    snapshot.order_id,
+                    schedule_id,
+                    order_id,
+                    snapshot.train_number,
+                    snapshot.train_name,
+                    snapshot.carrier_code,
                     snapshot.data_version,
                     snapshot.train_status.value,
                     snapshot.planned_arrival,
@@ -266,12 +468,16 @@ class SqliteStorage:
         limit: int = 50,
         offset: int = 0,
     ) -> list[TrainSnapshot]:
-        """Fetch latest delay snapshot per tracked route."""
+        """Fetch latest delay snapshots ordered by recency."""
         if route_key is not None:
             rows = self._conn.execute(
                 """
                 SELECT
-                    tr.route_key, tr.train_number, tr.station_id, tr.station_name,
+                    tr.route_key,
+                    COALESCE(NULLIF(ds.train_number, ''), tr.train_number) AS train_number,
+                    ds.train_name,
+                    COALESCE(ds.carrier_code, tr.carrier_code) AS carrier_code,
+                    tr.station_id, tr.station_name,
                     ds.operating_date, ds.schedule_id, ds.order_id, ds.data_version,
                     ds.train_status, ds.planned_arrival, ds.actual_arrival,
                     ds.arrival_delay_minutes, ds.planned_departure, ds.actual_departure,
@@ -288,7 +494,11 @@ class SqliteStorage:
             rows = self._conn.execute(
                 """
                 SELECT
-                    tr.route_key, tr.train_number, tr.station_id, tr.station_name,
+                    tr.route_key,
+                    COALESCE(NULLIF(ds.train_number, ''), tr.train_number) AS train_number,
+                    ds.train_name,
+                    COALESCE(ds.carrier_code, tr.carrier_code) AS carrier_code,
+                    tr.station_id, tr.station_name,
                     ds.operating_date, ds.schedule_id, ds.order_id, ds.data_version,
                     ds.train_status, ds.planned_arrival, ds.actual_arrival,
                     ds.arrival_delay_minutes, ds.planned_departure, ds.actual_departure,
@@ -307,7 +517,11 @@ class SqliteStorage:
         rows = self._conn.execute(
             """
             SELECT
-                tr.route_key, tr.train_number, tr.station_id, tr.station_name,
+                tr.route_key,
+                COALESCE(NULLIF(ds.train_number, ''), tr.train_number) AS train_number,
+                ds.train_name,
+                COALESCE(ds.carrier_code, tr.carrier_code) AS carrier_code,
+                tr.station_id, tr.station_name,
                 ds.operating_date, ds.schedule_id, ds.order_id, ds.data_version,
                 ds.train_status, ds.planned_arrival, ds.actual_arrival,
                 ds.arrival_delay_minutes, ds.planned_departure, ds.actual_departure,
@@ -315,7 +529,7 @@ class SqliteStorage:
             FROM delay_snapshots ds
             JOIN tracked_routes tr ON tr.id = ds.route_id
             WHERE ds.operating_date = ?
-            ORDER BY ds.recorded_at ASC;
+            ORDER BY ds.recorded_at ASC, ds.id ASC;
             """,
             (operating_date,),
         ).fetchall()
@@ -323,14 +537,18 @@ class SqliteStorage:
 
     @staticmethod
     def _row_to_snapshot(row: sqlite3.Row) -> TrainSnapshot:
+        raw_sid = row["schedule_id"]
+        raw_oid = row["order_id"]
         return TrainSnapshot(
             route_key=str(row["route_key"]),
             train_number=str(row["train_number"]),
+            train_name=str(row["train_name"]) if row["train_name"] is not None else None,
+            carrier_code=str(row["carrier_code"]) if row["carrier_code"] is not None else None,
             station_id=str(row["station_id"]),
             station_name=str(row["station_name"]),
             operating_date=str(row["operating_date"]),
-            schedule_id=row["schedule_id"],
-            order_id=row["order_id"],
+            schedule_id=str(raw_sid) if raw_sid not in (None, "") else None,
+            order_id=str(raw_oid) if raw_oid not in (None, "") else None,
             data_version=str(row["data_version"]),
             train_status=TrainStatus(str(row["train_status"])),
             planned_arrival=row["planned_arrival"],
@@ -341,6 +559,148 @@ class SqliteStorage:
             departure_delay_minutes=int(row["departure_delay_minutes"]),
             effective_delay_minutes=int(row["effective_delay_minutes"]),
             recorded_at=str(row["recorded_at"]),
+        )
+
+    def upsert_schedule_metadata(self, items: Sequence[ScheduleTrainMeta]) -> None:
+        """Persist train numbers, names, and carrier codes from /api/v1/schedules."""
+        if not items:
+            return
+        now = utc_now_iso()
+        self._conn.execute("BEGIN IMMEDIATE;")
+        try:
+            self._conn.executemany(
+                """
+                INSERT INTO schedule_metadata (
+                    schedule_id, order_id, train_number, train_name,
+                    carrier_code, commercial_category, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (schedule_id, order_id) DO UPDATE SET
+                    train_number = excluded.train_number,
+                    train_name = excluded.train_name,
+                    carrier_code = excluded.carrier_code,
+                    commercial_category = excluded.commercial_category,
+                    updated_at = excluded.updated_at;
+                """,
+                [
+                    (
+                        item.schedule_id,
+                        item.order_id,
+                        item.train_number,
+                        item.train_name,
+                        item.carrier_code,
+                        item.commercial_category,
+                        now,
+                    )
+                    for item in items
+                ],
+            )
+            self._conn.execute("COMMIT;")
+        except Exception:
+            self._conn.execute("ROLLBACK;")
+            raise
+
+    def get_schedule_metadata_map(self) -> dict[tuple[str, str], ScheduleTrainMeta]:
+        """Load cached schedule_metadata indexed by (schedule_id, order_id)."""
+        rows = self._conn.execute(
+            """
+            SELECT schedule_id, order_id, train_number, train_name,
+                   carrier_code, commercial_category
+            FROM schedule_metadata;
+            """
+        ).fetchall()
+        result: dict[tuple[str, str], ScheduleTrainMeta] = {}
+        for row in rows:
+            sid = str(row["schedule_id"])
+            oid = str(row["order_id"])
+            result[(sid, oid)] = ScheduleTrainMeta(
+                schedule_id=sid,
+                order_id=oid,
+                train_number=str(row["train_number"]),
+                train_name=str(row["train_name"]) if row["train_name"] is not None else None,
+                carrier_code=str(row["carrier_code"]) if row["carrier_code"] is not None else None,
+                commercial_category=(
+                    str(row["commercial_category"])
+                    if row["commercial_category"] is not None
+                    else None
+                ),
+            )
+        return result
+
+    def upsert_network_stats(self, stats: DailyNetworkStats) -> None:
+        """Persist daily nationwide statistics from /api/v1/operations/statistics."""
+        now = utc_now_iso()
+        self._conn.execute("BEGIN IMMEDIATE;")
+        try:
+            self._conn.execute(
+                """
+                INSERT INTO daily_network_stats (
+                    operating_date, total_trains, on_time_count, delayed_count,
+                    cancelled_count, not_started_count, in_progress_count,
+                    completed_count, partial_cancelled_count, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (operating_date) DO UPDATE SET
+                    total_trains = excluded.total_trains,
+                    on_time_count = excluded.on_time_count,
+                    delayed_count = excluded.delayed_count,
+                    cancelled_count = excluded.cancelled_count,
+                    not_started_count = excluded.not_started_count,
+                    in_progress_count = excluded.in_progress_count,
+                    completed_count = excluded.completed_count,
+                    partial_cancelled_count = excluded.partial_cancelled_count,
+                    updated_at = excluded.updated_at;
+                """,
+                (
+                    stats.operating_date.isoformat(),
+                    stats.total_trains,
+                    stats.on_time_count,
+                    stats.delayed_count,
+                    stats.cancelled_count,
+                    stats.not_started_count,
+                    stats.in_progress_count,
+                    stats.completed_count,
+                    stats.partial_cancelled_count,
+                    now,
+                ),
+            )
+            self._conn.execute("COMMIT;")
+        except Exception:
+            self._conn.execute("ROLLBACK;")
+            raise
+
+    def get_network_stats(self, operating_date: str) -> DailyNetworkStats | None:
+        """Read persisted nationwide daily statistics for operating_date."""
+        row = self._conn.execute(
+            """
+            SELECT operating_date, total_trains, on_time_count, delayed_count,
+                   cancelled_count, not_started_count, in_progress_count,
+                   completed_count, partial_cancelled_count
+            FROM daily_network_stats
+            WHERE operating_date = ?;
+            """,
+            (operating_date,),
+        ).fetchone()
+        if row is None:
+            return None
+        return DailyNetworkStats(
+            operating_date=date.fromisoformat(str(row["operating_date"])),
+            total_trains=int(row["total_trains"]),
+            on_time_count=int(row["on_time_count"]),
+            delayed_count=int(row["delayed_count"]),
+            cancelled_count=int(row["cancelled_count"]),
+            not_started_count=(
+                int(row["not_started_count"]) if row["not_started_count"] is not None else None
+            ),
+            in_progress_count=(
+                int(row["in_progress_count"]) if row["in_progress_count"] is not None else None
+            ),
+            completed_count=(
+                int(row["completed_count"]) if row["completed_count"] is not None else None
+            ),
+            partial_cancelled_count=(
+                int(row["partial_cancelled_count"])
+                if row["partial_cancelled_count"] is not None
+                else None
+            ),
         )
 
     def has_active_alert_cooldown(

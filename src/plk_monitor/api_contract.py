@@ -21,6 +21,7 @@ from plk_monitor.models import (
     DailyNetworkStats,
     DataVersionResult,
     OperationsDeltaPage,
+    ScheduleTrainMeta,
     TrainOperationRecord,
     TrainStatus,
 )
@@ -279,6 +280,7 @@ def parse_operations_response(
                 train.get("trainStatus") if "trainStatus" in train else train.get("s")
             )
             raw_train_number = train.get("trainNumber")
+            raw_train_name = train.get("trainName") or train.get("name")
             raw_carrier = train.get("carrierCode")
 
             train_stations = train.get("stations")
@@ -311,6 +313,11 @@ def parse_operations_response(
                     else (
                         route_meta.train_number if route_meta else f"TRN {schedule_id or 'UNKNOWN'}"
                     )
+                )
+                train_name = (
+                    str(raw_train_name).strip()
+                    if isinstance(raw_train_name, str) and raw_train_name.strip()
+                    else None
                 )
                 carrier_code = (
                     str(raw_carrier).strip()
@@ -357,6 +364,7 @@ def parse_operations_response(
                         order_id=order_id,
                         operating_date=op_date,
                         train_number=train_number,
+                        train_name=train_name,
                         carrier_code=carrier_code,
                         station_id=station_id,
                         station_name=station_name,
@@ -399,6 +407,11 @@ def parse_operations_response(
                         else datetime.now(tz=UTC).date(),
                     ),
                     train_number=str(item.get("trainNumber", "UNKNOWN")),
+                    train_name=(
+                        str(item["trainName"]).strip()
+                        if isinstance(item.get("trainName"), str) and item["trainName"].strip()
+                        else None
+                    ),
                     carrier_code=(
                         str(item["carrierCode"]) if item.get("carrierCode") is not None else None
                     ),
@@ -476,6 +489,95 @@ def parse_statistics_response(
     )
 
 
+def parse_schedules_response(payload: Any) -> list[ScheduleTrainMeta]:
+    """Parse GET /api/v1/schedules (full or shortened) into train metadata records."""
+    if not isinstance(payload, dict):
+        raise ApiContractError("Expected JSON object for /schedules response")
+
+    raw_routes = payload.get("routes")
+    if raw_routes is None:
+        raw_routes = payload.get("rt")
+    if not isinstance(raw_routes, list):
+        return []
+
+    items: list[ScheduleTrainMeta] = []
+    for route in raw_routes:
+        if not isinstance(route, dict):
+            continue
+        sid_raw = route.get("scheduleId") if "scheduleId" in route else route.get("sid")
+        oid_raw = route.get("orderId") if "orderId" in route else route.get("oid")
+        if sid_raw is None or oid_raw is None:
+            continue
+        schedule_id = str(sid_raw).strip()
+        order_id = str(oid_raw).strip()
+        if not schedule_id or not order_id:
+            continue
+
+        raw_carrier = route.get("carrierCode") if "carrierCode" in route else route.get("cc")
+        carrier_code = (
+            str(raw_carrier).strip()
+            if isinstance(raw_carrier, str) and raw_carrier.strip()
+            else None
+        )
+
+        raw_cat = (
+            route.get("commercialCategorySymbol")
+            if "commercialCategorySymbol" in route
+            else route.get("ccs")
+        )
+        commercial_category = (
+            str(raw_cat).strip() if isinstance(raw_cat, str) and raw_cat.strip() else None
+        )
+
+        raw_name = route.get("name") if "name" in route else route.get("nm")
+        train_name = (
+            str(raw_name).strip() if isinstance(raw_name, str) and raw_name.strip() else None
+        )
+
+        raw_nn = route.get("nationalNumber") if "nationalNumber" in route else route.get("nn")
+        raw_num = str(raw_nn).strip() if raw_nn is not None and str(raw_nn).strip() else None
+
+        if raw_num is None:
+            raw_stations = route.get("stations") if "stations" in route else route.get("st")
+            if isinstance(raw_stations, list):
+                for st in raw_stations:
+                    if not isinstance(st, dict):
+                        continue
+                    for key in ("departureTrainNumber", "dtn", "arrivalTrainNumber", "atn"):
+                        val = st.get(key)
+                        if val is not None and str(val).strip():
+                            raw_num = str(val).strip()
+                            break
+                    if raw_num is not None:
+                        break
+
+        prefix = commercial_category or carrier_code
+        if prefix and raw_num:
+            train_number = (
+                raw_num
+                if raw_num.upper().startswith(prefix.upper() + " ")
+                else f"{prefix} {raw_num}"
+            )
+        elif raw_num:
+            train_number = raw_num
+        elif prefix:
+            train_number = f"{prefix} {order_id}"
+        else:
+            train_number = f"TRN {schedule_id}"
+
+        items.append(
+            ScheduleTrainMeta(
+                schedule_id=schedule_id,
+                order_id=order_id,
+                train_number=train_number,
+                train_name=train_name,
+                carrier_code=carrier_code,
+                commercial_category=commercial_category,
+            )
+        )
+    return items
+
+
 class TrainDataProvider(Protocol):
     """Protocol abstracting live PKP PLK API client and offline fixture mock client."""
 
@@ -491,6 +593,13 @@ class TrainDataProvider(Protocol):
     ) -> OperationsDeltaPage: ...
 
     async def fetch_daily_statistics(self, operating_date: date) -> DailyNetworkStats | None: ...
+
+    async def fetch_schedules(
+        self,
+        operating_date: date,
+        stations: list[str],
+        carriers_include: list[str] | None = None,
+    ) -> list[ScheduleTrainMeta]: ...
 
 
 class LivePlkApiClient:
@@ -602,6 +711,39 @@ class LivePlkApiClient:
             )
             return None
 
+    async def fetch_schedules(
+        self,
+        operating_date: date,
+        stations: list[str],
+        carriers_include: list[str] | None = None,
+    ) -> list[ScheduleTrainMeta]:
+        """Fetch train numbers, names, and carriers from /api/v1/schedules (best-effort)."""
+        params: dict[str, Any] = {
+            "dateFrom": operating_date.isoformat(),
+            "dateTo": operating_date.isoformat(),
+            "fullRoute": "false",
+            "dictionaries": "false",
+            "withCompositions": "false",
+        }
+        if stations:
+            params["stations"] = ",".join(stations)
+        if carriers_include:
+            params["carriersInclude"] = ",".join(carriers_include)
+        try:
+            response = await self._http.get(
+                "/schedules",
+                purpose=RequestPurpose.BASELINE_FETCH,
+                params=params,
+            )
+            payload = response.json()
+            return parse_schedules_response(payload)
+        except (QuotaExhaustedError, PlkHttpError, ApiContractError, ValueError) as exc:
+            logger.warning(
+                "Optional schedule metadata fetch skipped or failed",
+                extra={"operating_date": operating_date.isoformat(), "error": type(exc).__name__},
+            )
+            return []
+
 
 class MockPlkApiClient:
     """Keyless offline TrainDataProvider reading anonymized fixtures/ JSON files."""
@@ -669,7 +811,20 @@ class MockPlkApiClient:
 
     async def fetch_daily_statistics(self, operating_date: date) -> DailyNetworkStats | None:
         """Load anonymized daily statistics fixture."""
-        return parse_statistics_response(
+        parsed = parse_statistics_response(
             self._read_json("operations_statistics.json"),
             fallback_date=operating_date,
         )
+        if parsed is None or self._operating_date is None:
+            return parsed
+        return parsed.model_copy(update={"operating_date": operating_date})
+
+    async def fetch_schedules(
+        self,
+        operating_date: date,
+        stations: list[str],
+        carriers_include: list[str] | None = None,
+    ) -> list[ScheduleTrainMeta]:
+        """Offline fixture client does not need separate /schedules enrichment."""
+        del operating_date, stations, carriers_include
+        return []

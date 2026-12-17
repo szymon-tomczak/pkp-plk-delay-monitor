@@ -39,27 +39,32 @@ daily_report:
 
 tracked_routes:
   # All station_id values below are verified against live GET /api/v1/dictionaries/stations.
-  # station_id & carrier_code map directly to /api/v1/operations?stations=...&carriersInclude=...
-  # schedule_id and order_id are omitted so live responses populate real upstream identifiers.
-  # storage.py maps config route_id -> SQLite tracked_routes.route_key (surrogate tracked_routes.id is route_id FK)
-  # Validated (Python re.fullmatch, re.ASCII): route_id \A[A-Za-z0-9_-]{1,32}\Z, train_number (strip(" ") then \A(?=\S)[A-Za-z0-9 _-]{1,24}\Z), station_id \A[A-Za-z0-9_-]{1,32}\Z
-  - route_id: "WAW-KRK-IC1300"
-    train_number: "IC 1300"
-    carrier_code: "IC"
-    station_id: "33506"               # Verified: Warszawa Zachodnia
-    station_name: "Warszawa Zachodnia"
-  - route_id: "GDN-WAW-EIP3500"
-    train_number: "EIP 3500"
-    carrier_code: "IC"
-    station_id: "7500"                # Verified: Gdańsk Główny
-    station_name: "Gdańsk Główny"
-  - route_id: "POZ-WRO-TLK53102"
-    train_number: "TLK 53102"
-    carrier_code: "IC"
-    station_id: "30601"               # Verified: Poznań Główny
-    station_name: "Poznań Główny"
-  - route_id: "KRK-WAW-IC3100"
-    train_number: "IC 3100"
-    carrier_code: "IC"
+  # carrier_code is omitted intentionally so /api/v1/operations returns ALL carriers
+  # (IC, PR/POLREGIO, KMŁ, KM, SKM, etc.) across Małopolska, Podkarpacie (Kraków–Krosno),
+  # and the Warszawa Zachodnia hub.
+  # Actual train numbers, train names, and carrier codes are populated per course from
+  # /api/v1/schedules + /api/v1/operations and stored per (route_id, operating_date, data_version, schedule_id, order_id).
+  - route_id: "ST-80416"
+    train_number: "Krakow Glowny"
     station_id: "80416"               # Verified: Kraków Główny
     station_name: "Kraków Główny"
+  - route_id: "ST-80630"
+    train_number: "Tarnow"
+    station_id: "80630"               # Verified: Tarnów
+    station_name: "Tarnów"
+  - route_id: "ST-83410"
+    train_number: "Jaslo"
+    station_id: "83410"               # Verified: Jasło
+    station_name: "Jasło"
+  - route_id: "ST-83501"
+    train_number: "Krosno"
+    station_id: "83501"               # Verified: Krosno
+    station_name: "Krosno"
+  - route_id: "ST-82669"
+    train_number: "Rzeszow Glowny"
+    station_id: "82669"               # Verified: Rzeszów Główny
+    station_name: "Rzeszów Główny"
+  - route_id: "ST-33506"
+    train_number: "Warszawa Zachodnia"
+    station_id: "33506"               # Verified: Warszawa Zachodnia
+    station_name: "Warszawa Zachodnia"

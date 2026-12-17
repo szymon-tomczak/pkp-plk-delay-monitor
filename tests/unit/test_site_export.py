@@ -107,8 +107,10 @@ def test_top_level_format_and_flags(db: SqliteStorage) -> None:
         "generated_at_utc",
         "operating_date",
         "methodology",
+        "network_stats",
         "summary",
         "routes",
+        "trains",
         "history",
     }
     assert doc["demo_mode"] is True
@@ -371,3 +373,209 @@ def test_export_cli_demo_end_to_end(
     doc = json.loads(out.read_text(encoding="utf-8"))
     assert doc["demo_mode"] is True
     assert doc["summary"]["delayed_courses"] == 1
+
+
+def test_multiple_trains_same_station_and_same_data_version_do_not_overwrite(
+    db: SqliteStorage,
+) -> None:
+    """Multiple trains on one station within the same data_version must all persist separately."""
+    from plk_monitor.models import DailyNetworkStats
+
+    trains = [
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="IC 3100",
+            train_name="KRAKUS",
+            carrier_code="IC",
+            station_id="80416",
+            station_name="Kraków Główny",
+            operating_date=DAY,
+            schedule_id="2027",
+            order_id="10001",
+            data_version="dv-shared-1",
+            train_status=TrainStatus.RUNNING,
+            arrival_delay_minutes=18,
+            departure_delay_minutes=18,
+            effective_delay_minutes=18,
+            recorded_at="2026-12-17T10:00:00Z",
+        ),
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="REG 30512",
+            train_name="BIESZCZADY",
+            carrier_code="PR",
+            station_id="80416",
+            station_name="Kraków Główny",
+            operating_date=DAY,
+            schedule_id="2027",
+            order_id="10002",
+            data_version="dv-shared-1",
+            train_status=TrainStatus.RUNNING,
+            arrival_delay_minutes=3,
+            departure_delay_minutes=3,
+            effective_delay_minutes=3,
+            recorded_at="2026-12-17T10:00:00Z",
+        ),
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="SKA3 33402",
+            train_name=None,
+            carrier_code="KMŁ",
+            station_id="80416",
+            station_name="Kraków Główny",
+            operating_date=DAY,
+            schedule_id="2027",
+            order_id="10003",
+            data_version="dv-shared-1",
+            train_status=TrainStatus.CANCELLED,
+            arrival_delay_minutes=0,
+            departure_delay_minutes=0,
+            effective_delay_minutes=0,
+            recorded_at="2026-12-17T10:00:00Z",
+        ),
+    ]
+    for snap in trains:
+        db.upsert_snapshot(snap)
+
+    db.upsert_network_stats(
+        DailyNetworkStats(
+            operating_date=date(2026, 12, 17),
+            total_trains=4321,
+            cancelled_count=28,
+            not_started_count=110,
+            in_progress_count=315,
+            completed_count=3868,
+            partial_cancelled_count=4,
+        )
+    )
+
+    row_count = db.connection.execute("SELECT COUNT(*) FROM delay_snapshots;").fetchone()[0]
+    assert row_count == 3
+
+    stats = build_site_stats(
+        db.connection,
+        demo_mode=False,
+        operating_date=date(2026, 12, 17),
+        now_utc=NOW,
+    )
+    assert stats.summary.unique_courses == 3
+    assert stats.summary.punctual_courses == 1
+    assert stats.summary.delayed_courses == 1
+    assert stats.summary.cancelled_courses == 1
+    assert stats.summary.max_delay_minutes == 18
+
+    assert len(stats.trains) == 3
+    assert [t.train_number for t in stats.trains] == ["SKA3 33402", "IC 3100", "REG 30512"]
+    assert {t.carrier_code for t in stats.trains} == {"IC", "PR", "KMŁ"}
+    assert stats.trains[1].train_name == "KRAKUS"
+    assert stats.trains[2].train_name == "BIESZCZADY"
+
+    route_a = next(r for r in stats.routes if r.route_key == "R-A")
+    assert route_a.unique_courses == 3
+    assert set(route_a.carriers) == {"IC", "PR", "KMŁ"}
+    assert set(route_a.sample_trains) == {"IC 3100", "REG 30512", "SKA3 33402"}
+
+    assert stats.network_stats is not None
+    assert stats.network_stats.total_trains == 4321
+    assert stats.network_stats.in_progress_count == 315
+    assert stats.network_stats.cancelled_count == 28
+    assert "Małopolska" in stats.methodology.monitored_scope
+    assert "Kraków–Krosno" in stats.methodology.monitored_scope
+
+
+def test_legacy_delay_snapshots_migration_preserves_rows_and_enables_multi_train(
+    tmp_path: Path,
+) -> None:
+    """Existing monitor_live.db with legacy UNIQUE(route_id, operating_date, data_version)
+    must migrate cleanly without losing existing snapshots.
+    """
+    db_path = tmp_path / "legacy_live.db"
+    raw = sqlite3.connect(db_path)
+    raw.executescript(
+        """
+        CREATE TABLE tracked_routes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            route_key TEXT NOT NULL UNIQUE,
+            train_number TEXT NOT NULL,
+            carrier_code TEXT,
+            station_id TEXT NOT NULL,
+            station_name TEXT NOT NULL,
+            schedule_id TEXT,
+            order_id TEXT,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE delay_snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            route_id INTEGER NOT NULL REFERENCES tracked_routes(id) ON DELETE CASCADE,
+            operating_date TEXT NOT NULL,
+            schedule_id TEXT,
+            order_id TEXT,
+            data_version TEXT NOT NULL,
+            train_status TEXT NOT NULL,
+            planned_arrival TEXT,
+            actual_arrival TEXT,
+            arrival_delay_minutes INTEGER NOT NULL DEFAULT 0,
+            planned_departure TEXT,
+            actual_departure TEXT,
+            departure_delay_minutes INTEGER NOT NULL DEFAULT 0,
+            effective_delay_minutes INTEGER NOT NULL,
+            recorded_at TEXT NOT NULL,
+            UNIQUE (route_id, operating_date, data_version)
+        );
+        INSERT INTO tracked_routes (
+            route_key, train_number, carrier_code, station_id, station_name,
+            schedule_id, order_id, is_active, created_at, updated_at
+        ) VALUES (
+            'ST-80416', 'IC 3100', 'IC', '80416', 'Kraków Główny',
+            NULL, NULL, 1, '2026-12-16T08:00:00Z', '2026-12-16T08:00:00Z'
+        );
+        INSERT INTO delay_snapshots (
+            route_id, operating_date, schedule_id, order_id, data_version,
+            train_status, arrival_delay_minutes, departure_delay_minutes,
+            effective_delay_minutes, recorded_at
+        ) VALUES (
+            1, '2026-12-16', '2027', '111', 'dv-old-1',
+            'Running', 9, 9, 9, '2026-12-16T10:00:00Z'
+        );
+        """
+    )
+    raw.commit()
+    raw.close()
+
+    storage = SqliteStorage(f"sqlite:///{db_path.as_posix()}")
+    try:
+        storage.initialize()
+        # Legacy row preserved and backfilled
+        old_rows = storage.get_snapshots_for_date("2026-12-16")
+        assert len(old_rows) == 1
+        assert old_rows[0].train_number == "IC 3100"
+        assert old_rows[0].carrier_code == "IC"
+        assert old_rows[0].effective_delay_minutes == 9
+
+        # Now insert two distinct trains on same station & same data_version
+        for order_id, tnum, carrier in (("201", "REG 30510", "PR"), ("202", "SKA1 33100", "KMŁ")):
+            storage.upsert_snapshot(
+                TrainSnapshot(
+                    route_key="ST-80416",
+                    train_number=tnum,
+                    carrier_code=carrier,
+                    station_id="80416",
+                    station_name="Kraków Główny",
+                    operating_date="2026-12-17",
+                    schedule_id="2027",
+                    order_id=order_id,
+                    data_version="dv-new-1",
+                    train_status=TrainStatus.RUNNING,
+                    arrival_delay_minutes=2,
+                    departure_delay_minutes=2,
+                    effective_delay_minutes=2,
+                    recorded_at="2026-12-17T09:00:00Z",
+                )
+            )
+        new_rows = storage.get_snapshots_for_date("2026-12-17")
+        assert len(new_rows) == 2
+        assert {r.train_number for r in new_rows} == {"REG 30510", "SKA1 33100"}
+    finally:
+        storage.close()

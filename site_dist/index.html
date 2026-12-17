@@ -41,8 +41,8 @@
       <div class="page-header__title-group">
         <p class="eyebrow">Niezależny projekt edukacyjno-informacyjny · Publikacja dzienna</p>
         <h1>Monitor opóźnień kolejowych</h1>
-        <p class="page-header__lead">
-          Zestawienie punktualności i opóźnień na wybranych, monitorowanych stacjach (nie obejmuje całej sieci kolejowej).
+        <p id="monitored-scope" class="page-header__lead">
+          Monitorowany obszar: Małopolska, Podkarpacie (w tym kierunek Kraków–Krosno) oraz węzeł Warszawa Zachodnia — wszyscy przewoźnicy: IC, REGIO, KMŁ i inni.
         </p>
       </div>
       <div class="page-header__actions">
@@ -59,7 +59,7 @@
 
     <section aria-labelledby="kpi-heading" class="section">
       <div class="section__head">
-        <h2 id="kpi-heading">Podsumowanie dnia</h2>
+        <h2 id="kpi-heading">Podsumowanie dnia — monitorowane stacje</h2>
         <span id="kpi-breakdown" class="breakdown-pill">Oczekiwanie na dane…</span>
       </div>
 
@@ -90,21 +90,63 @@
       </div>
     </section>
 
+    <section id="network-stats-section" aria-labelledby="network-heading" class="panel panel--network section" hidden>
+      <div class="panel__head panel__head--wrap">
+        <div>
+          <span class="panel__kicker">Skala ogólnopolska · cała sieć kolejowa</span>
+          <h2 id="network-heading">Statystyka krajowa (cała sieć PKP PLK)</h2>
+          <p id="network-stats-sub" class="panel__sub">Zbiorcze liczniki dzienne z endpointu /api/v1/operations/statistics.</p>
+        </div>
+        <span id="network-stats-date" class="pill-count">—</span>
+      </div>
+
+      <div class="network-grid">
+        <article class="network-stat">
+          <p class="network-stat__label">Wszystkie pociągi</p>
+          <p id="net-total" class="network-stat__value">—</p>
+        </article>
+        <article class="network-stat">
+          <p class="network-stat__label">W trasie</p>
+          <p id="net-in-progress" class="network-stat__value tone-warn">—</p>
+        </article>
+        <article class="network-stat">
+          <p class="network-stat__label">Zakończone</p>
+          <p id="net-completed" class="network-stat__value tone-good">—</p>
+        </article>
+        <article class="network-stat">
+          <p class="network-stat__label">Planowane</p>
+          <p id="net-not-started" class="network-stat__value">—</p>
+        </article>
+        <article class="network-stat">
+          <p class="network-stat__label">Odwołane (w tym częściowo)</p>
+          <p id="net-cancelled" class="network-stat__value tone-bad">—</p>
+        </article>
+      </div>
+    </section>
+
     <div class="workspace-grid section">
       <section aria-labelledby="routes-heading" class="panel panel--routes">
         <div class="panel__head">
           <div>
-            <h2 id="routes-heading">Obserwowane trasy</h2>
-            <p class="panel__sub">Wybierz trasę z listy, aby wygenerować dla niej paragon.</p>
+            <h2 id="routes-heading">Obserwowane pociągi</h2>
+            <p class="panel__sub">Kliknij kurs pociągu, aby wygenerować dla niego paragon.</p>
           </div>
-          <span id="routes-count" class="pill-count">0 tras</span>
+          <span id="routes-count" class="pill-count">0 kursów</span>
         </div>
+
+        <div id="stations-summary" class="stations-strip" aria-label="Podsumowanie stacji"></div>
 
         <div class="routes-toolbar">
           <label class="filter-toggle" for="routes-problem-only">
             <input id="routes-problem-only" class="filter-toggle__input" type="checkbox">
             <span class="filter-toggle__track" aria-hidden="true"></span>
             <span class="filter-toggle__label">Tylko opóźnione lub odwołane</span>
+          </label>
+          <label class="toolbar-select" for="station-filter-select">
+            <span class="sr-only">Filtruj według stacji</span>
+            <select id="station-filter-select" class="field__control field__control--compact">
+              <option value="">Wszystkie stacje</option>
+            </select>
           </label>
         </div>
 
@@ -122,7 +164,7 @@
 
         <div class="receipt-controls">
           <label class="field">
-            <span class="field__label">Trasa na paragonie</span>
+            <span class="field__label">Pociąg na paragonie</span>
             <select id="receipt-route-select" class="field__control"></select>
           </label>
 
@@ -200,8 +242,9 @@
         <p class="disclaimer-box__text">
           To prywatny, niezależny projekt edukacyjno-informacyjny. Strona nie jest w żaden sposób powiązana,
           wspierana ani oficjalnie reprezentowana przez PKP Intercity S.A., PKP Polskie Linie Kolejowe S.A.
-          (PKP PLK) ani inne spółki z grupy PKP. Dane dotyczą wyłącznie wybranych, monitorowanych stacji,
-          a nie całej sieci kolejowej.
+          (PKP PLK) ani inne spółki z grupy PKP. Szczegółowe dane opóźnień obejmują monitorowane stacje
+          (Małopolska, Podkarpacie / Kraków–Krosno i Warszawa Zachodnia, wszyscy przewoźnicy), natomiast
+          sekcja krajowa przedstawia zbiorcze liczniki dla całej sieci.
         </p>
       </div>
       <div class="page-footer__meta">

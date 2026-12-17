@@ -12,6 +12,7 @@ from plk_monitor.api_contract import (
     MockPlkApiClient,
     parse_data_version_response,
     parse_operations_response,
+    parse_schedules_response,
     parse_statistics_response,
 )
 from plk_monitor.config import TrackedRouteConfig
@@ -153,7 +154,7 @@ async def test_mock_plk_api_client_reads_all_fixtures(project_root: Path) -> Non
     dv2 = await client.check_data_version()
     assert dv1.data_version != dv2.data_version
 
-    ops = await client.fetch_operations(stations=["33506", "7500", "30601"])
+    ops = await client.fetch_operations(stations=["33506", "80416", "83501"])
     assert len(ops.operations) == 3
     assert ops.operations[0].arrival_delay_minutes == 22
     assert ops.operations[2].status == TrainStatus.CANCELLED
@@ -168,3 +169,55 @@ async def test_mock_plk_api_client_reads_all_fixtures(project_root: Path) -> Non
     assert stats is not None
     assert stats.total_trains == 4200
     assert stats.cancelled_count == 30
+
+
+def test_parse_schedules_response_full_and_shortened() -> None:
+    full_items = parse_schedules_response(
+        {
+            "routes": [
+                {
+                    "scheduleId": 2027,
+                    "orderId": 964077040,
+                    "name": "BIESZCZADY",
+                    "carrierCode": "PR",
+                    "nationalNumber": "30512",
+                    "commercialCategorySymbol": "REG",
+                    "stations": [{"stationId": 83501, "departureTrainNumber": "30512"}],
+                },
+                {
+                    "scheduleId": 2027,
+                    "orderId": 964077041,
+                    "name": None,
+                    "carrierCode": "KMŁ",
+                    "nationalNumber": None,
+                    "commercialCategorySymbol": "SKA3",
+                    "stations": [{"stationId": 80416, "arrivalTrainNumber": "33402"}],
+                },
+            ]
+        }
+    )
+    assert len(full_items) == 2
+    assert full_items[0].train_number == "REG 30512"
+    assert full_items[0].train_name == "BIESZCZADY"
+    assert full_items[0].carrier_code == "PR"
+    assert full_items[1].train_number == "SKA3 33402"
+    assert full_items[1].carrier_code == "KMŁ"
+
+    short_items = parse_schedules_response(
+        {
+            "rt": [
+                {
+                    "sid": 2027,
+                    "oid": 555,
+                    "nm": "KRAKUS",
+                    "cc": "IC",
+                    "nn": "3100",
+                    "ccs": "IC",
+                }
+            ]
+        }
+    )
+    assert len(short_items) == 1
+    assert short_items[0].train_number == "IC 3100"
+    assert short_items[0].train_name == "KRAKUS"
+    assert short_items[0].carrier_code == "IC"
