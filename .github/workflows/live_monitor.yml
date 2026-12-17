@@ -2,7 +2,7 @@ name: Live Monitor & Pages Publish
 
 on:
   schedule:
-    # Runs every 30 minutes (48 runs/day * ~2 API calls = ~96 calls/day, ~4 calls/h;
+    # Runs every 30 minutes (48 runs/day * ~3 API calls = ~145 calls/day, ~6 calls/h;
     # safely below PKP PLK limits of 90/h and 900/day).
     - cron: "*/30 * * * *"
   workflow_dispatch:
@@ -71,10 +71,11 @@ jobs:
         run: |
           python - <<'PY'
           import os
-          import sqlite3
           from datetime import datetime, timedelta
           from pathlib import Path
           from zoneinfo import ZoneInfo
+
+          from plk_monitor.storage import SqliteStorage
 
           tz = ZoneInfo("Europe/Warsaw")
           now_pl = datetime.now(tz=tz)
@@ -84,17 +85,12 @@ jobs:
           db_path = Path("data/monitor_live.db")
           last_published = None
           if db_path.is_file():
-              conn = sqlite3.connect(db_path)
+              storage = SqliteStorage(os.environ["DATABASE_URL"])
               try:
-                  row = conn.execute(
-                      "SELECT value FROM poller_state WHERE key = 'last_site_publish_date'"
-                  ).fetchone()
-                  if row:
-                      last_published = str(row[0])
-              except sqlite3.Error:
-                  pass
+                  storage.initialize()
+                  last_published = storage.get_poller_state("last_site_publish_date")
               finally:
-                  conn.close()
+                  storage.close()
 
           should_publish = False
           target_date = today.isoformat()
@@ -138,22 +134,16 @@ jobs:
         run: |
           python - <<'PY'
           import os
-          import sqlite3
-          from datetime import UTC, datetime
-          from pathlib import Path
+
+          from plk_monitor.storage import SqliteStorage
 
           target_date = os.environ["TARGET_DATE"]
-          db_path = Path("data/monitor_live.db")
-          conn = sqlite3.connect(db_path)
+          storage = SqliteStorage(os.environ["DATABASE_URL"])
           try:
-              conn.execute(
-                  "INSERT INTO poller_state (key, value, updated_at) VALUES (?, ?, ?) "
-                  "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                  ("last_site_publish_date", target_date, datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")),
-              )
-              conn.commit()
+              storage.initialize()
+              storage.set_poller_state("last_site_publish_date", target_date)
           finally:
-              conn.close()
+              storage.close()
           PY
 
       - name: Checkpoint SQLite WAL before saving cache
