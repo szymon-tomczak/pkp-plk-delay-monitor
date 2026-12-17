@@ -1,6 +1,6 @@
 # PKP PLK Train Delay & Punctuality Monitor
 
-> **Repository Status — MVP Implemented:** Production source code (`src/plk_monitor/`), unit & integration tests (`tests/`), anonymized demo fixtures (`fixtures/`), Docker manifests (`Dockerfile`, `docker-compose.yml`), and GitHub Actions CI are implemented per [`BLUEPRINT.md`](./BLUEPRINT.md).
+> **Repository Status — MVP Core Implemented & Live API Verified:** Production source code (`16` modules in `src/plk_monitor/`), `13` test modules (`124` unit & integration tests in `tests/`), `9` anonymized demo fixtures (`fixtures/`), hardened Docker manifests (`Dockerfile`, `docker-compose.yml`), and GitHub Actions CI (`.github/workflows/ci.yml`) are implemented per [`BLUEPRINT.md`](./BLUEPRINT.md). Live PKP PLK API v1 & `/swagger/v1/swagger.json` contract checks are complete; see [`STATUS.md`](./STATUS.md) for current gate & test status.
 
 A weekend-sized, security-hardened Python + SQLite monitor for the **PKP PLK Open Railway Data API** ([Swagger UI](https://pdp-api.plk-sa.pl/swagger/index.html) | [Scalar UI](https://pdp-api.plk-sa.pl/scalar/v1)) designed for sustainable **24/7 operation** under strict Basic-tier rate limits (**100 req/h**, **1,000 req/day**) while generating daily punctuality stats (`<=280`-char `tweet.txt` + `1200x675` Pillow PNG card) locally—with **zero X/Twitter OAuth** required.
 
@@ -52,8 +52,8 @@ flowchart LR
 |---|---|
 | **Architect / Tech Lead** | Repository layout (`src/plk_monitor/`), end-to-end data flow, dual-window quota math (`90/h`, `900/day`), adaptive polling strategy, verified vs. abstract `TrainDataProvider` contracts |
 | **Backend / Networking Engineer** | Single-poller `httpx` client (`TLS >= 1.2`, `429 Retry-After`, `410` resync, full-jitter backoff), SQLite `quota_ledger`, `InMemoryTTLCache` (`stale-if-error`), SQLite WAL DDL + PostgreSQL notes, alerts, FastAPI endpoints, Pillow PNG + tweet generator |
-| **Security / AppSec Engineer** | `SecretStr` fail-fast guard, `.env.example` & `.gitignore`, `RedactingFilter` log sanitization, regex/range validation, SSRF-checked webhooks, safe JSON error responses, `.gitleaks.toml` + CI, non-root `UID 10001` Docker |
-| **QA / DevEx Engineer** | 9 anonymized `fixtures/*.json` for keyless `--demo` mode, 12-module `pytest` + `respx` suite, `Dockerfile` & `docker-compose.yml` (`--profile demo`, `/health`), `G1`–`G11` gates, weekend roadmap |
+| **Security / AppSec Engineer** | `SecretStr` fail-fast guard, `.env.example` & `.gitignore`, `RedactingFilter` log sanitization, regex/range validation, `ssrf.py` SSRF-checked HTTPS webhooks + IP pinning, safe JSON error responses, `.gitleaks.toml` + CI, non-root `UID 10001` Docker |
+| **QA / DevEx Engineer** | 9 anonymized `fixtures/*.json` for keyless `--demo` mode, 13-module `pytest` + `respx` suite (`124` tests), `Dockerfile` & `docker-compose.yml` (`--profile demo` / `--profile live`, `/health`), `G1`–`G11` gates, [`STATUS.md`](./STATUS.md) tracking |
 
 ---
 
@@ -73,14 +73,14 @@ flowchart LR
 | Milestone | Focus | Checkpoint |
 |---|---|---|
 | **Friday Evening** (2.5–3h) | Repo scaffold, `.gitignore`/`.gitleaks.toml`/CI, Pydantic config + `RedactingFilter`, 9 fixtures, 5-table SQLite WAL schema | `ruff`, `mypy`, `gitleaks`, config & redaction unit tests pass |
-| **Saturday** (6–7h) | Dual-window `quota_ledger`, `16h/8h` adaptive scheduler, `httpx` poller + `60s` `stale-if-error` cache, alerts + SSRF guard, `/status` & `/health`, `23:15` Pillow card + `tweet.txt` | All 12 `pytest` modules pass; `--demo --once --generate-daily-report` succeeds |
-| **Sunday** (3–4h) | Non-root `UID 10001` `Dockerfile` & `docker-compose.yml`, final docs & Swagger cross-check checklist, `G1`–`G11` verification | All gates `G1`–`G11` green locally and in GitHub Actions CI |
+| **Saturday** (6–7h) | Dual-window `quota_ledger`, `16h/8h` adaptive scheduler, `httpx` poller + `60s` `stale-if-error` cache, alerts + `ssrf.py` guard, `/status` & `/health`, `23:15` Pillow card + `tweet.txt` | All `13` `pytest` modules (`124` tests) pass; `--demo --once --generate-daily-report` succeeds |
+| **Sunday** (3–4h) | Non-root `UID 10001` `Dockerfile` & `docker-compose.yml`, docs & live Swagger/API v1 verification, `G1`–`G11` gates & CI green | `ruff`, `mypy`, `pytest`, live API smoke test, and GitHub Actions CI (`lint-type-test`, `secret-scan`, `docker-build-check`) green |
 
 ---
 
 ## API Grounding & Keyless Quickstart
 
-- **Grounded API References**: [PKP PLK Swagger UI](https://pdp-api.plk-sa.pl/swagger/index.html) | [PKP PLK Scalar UI](https://pdp-api.plk-sa.pl/scalar/v1) (`https://pdp-api.plk-sa.pl/api/v1`). DTO schemas for `/data-version`, `/operations`, and `/operations/statistics` have been cross-checked against live `/swagger/v1/swagger.json` and live API responses (`stationId=33506` Warszawa Zachodnia verified; `13900`/`53000` remain demo fixture IDs).
+- **Grounded API References**: [PKP PLK Swagger UI](https://pdp-api.plk-sa.pl/swagger/index.html) | [PKP PLK Scalar UI](https://pdp-api.plk-sa.pl/scalar/v1) (`https://pdp-api.plk-sa.pl/api/v1`). Verified live endpoints and OpenAPI schemas: `/swagger/v1/swagger.json`, `/api/v1/data-version`, `/api/v1/operations`, `/api/v1/operations/statistics`, `/api/v1/dictionaries/stations` (`stationId=33506` = `Warszawa Zachodnia`), and `/api/v1/dictionaries/carriers`. In `config.yaml`, `13900`/`53000` remain demo fixture IDs and `schedule_id`/`order_id` remain Abstract/Placeholder route correlation fields.
 - **Pre-First-Push Gates (`G1`–`G11`)**: Enforces zero leaked secrets (`gitleaks`), `.gitignore` & `.env.example` checks, exit-code-`2` secret fail-fast, `RedactingFilter` log checks, TLS `>= 1.2` AST assertions, webhook SSRF rejection, `429`/`5xx` retry & `stale-if-error` quota-exhaustion integration tests, non-root `UID 10001` Docker `/health` check, and `ruff`/`mypy`.
 - **Keyless Demo Commands**:
   ```bash

@@ -1,43 +1,46 @@
-# PKP PLK Train Delay & Punctuality Monitor — MVP Technical Blueprint
+# PKP PLK Train Delay & Punctuality Monitor — MVP Technical Architecture & Specification
 
-> **Document Status:** Technical Blueprint Specification (Pre-Implementation). No production source files exist in this repository yet.
-> **Target Stack:** Python `>= 3.11` + SQLite (`WAL` mode) for local MVP, with PostgreSQL-compatible migration notes.
-> **Integrity & Grounding:** All PKP PLK API endpoints, auth headers, rate-limit tiers, query parameters, and delta/timezone behaviors cite the official documentation ([Swagger UI](https://pdp-api.plk-sa.pl/swagger/index.html), [Scalar UI](https://pdp-api.plk-sa.pl/scalar/v1)). Unverified JSON payload property names and rate-limit response header behaviors are explicitly isolated behind **Abstract / Placeholder Contracts**.
+> **Document Status:** Implemented MVP Architecture & Technical Reference (core `src/plk_monitor/` modules, 13-module `tests/` suite, `fixtures/`, Docker manifests, and GitHub Actions CI implemented; live PKP PLK API v1 & `/swagger/v1/swagger.json` verified — see [`STATUS.md`](./STATUS.md)).
+> **Runtime Stack:** Python `>= 3.11` (`Dockerfile` uses `python:3.12-slim`) + SQLite (`WAL` mode) for local MVP, with PostgreSQL-compatible migration notes.
+> **Integrity & Grounding:** PKP PLK API endpoints, auth headers, rate-limit tiers, query parameters, and delta/timezone behaviors cite the official documentation ([Swagger UI](https://pdp-api.plk-sa.pl/swagger/index.html), [Scalar UI](https://pdp-api.plk-sa.pl/scalar/v1)) and were cross-checked against live `/swagger/v1/swagger.json` and authenticated API v1 responses (`/data-version`, `/operations`, `/operations/statistics`, `/dictionaries/stations`, `/dictionaries/carriers`). Unverified or environment-dependent behaviors (live `429`/`410` headers, optional `trainNumber`/`carrierCode` fallback, and `config.yaml` demo/correlation fields) remain isolated behind `TrainDataProvider` and explicitly marked **Abstract / Placeholder Contracts**.
 
 ---
 
 ## 1. Repository Tree & File Map
 
-### 1.1 Target Repository Tree
+### 1.1 Implemented Repository Tree
 
 ```text
 pkp_plk_delay_monitor/
 ├── .github/
 │   └── workflows/
 │       └── ci.yml                              # Ruff, mypy, pytest, gitleaks secret scan, Docker build check
+├── .dockerignore                               # Excludes .git, .env*, data/, output/, caches, tests/ from image context
 ├── .env.example                                # Safe env var template (PLK_API_KEY blank; zero real secrets)
 ├── .gitignore                                  # Excludes .env*, *.db*, data/, output/, logs/, caches, .venv/
-├── .gitleaks.toml                              # Secret-scanning rules (X-API-Key, Bearer, ApiKey patterns)
+├── .gitleaks.toml                              # Secret-scanning rules (X-API-Key, Bearer, ApiKey patterns + allowlists)
 ├── config.yaml                                 # Tracked routes/stations, polling schedule, quota & alert config
 ├── pyproject.toml                              # Python >=3.11 metadata, deps, ruff, mypy, pytest settings
 ├── Dockerfile                                  # Multi-stage python:3.12-slim, non-root UID 10001, HEALTHCHECK
-├── docker-compose.yml                          # Read-only rootfs, cap_drop ALL, demo profile, named volumes
+├── docker-compose.yml                          # Read-only rootfs, cap_drop ALL, demo/live profiles, named volumes
 ├── README.md                                   # Portfolio GitHub landing page & quickstart navigation
-├── BLUEPRINT.md                                # This 6-deliverable technical blueprint
+├── BLUEPRINT.md                                # This 6-deliverable technical architecture & specification
+├── STATUS.md                                   # Live implementation, gate & CI verification checklist
 ├── fixtures/                                   # 9 anonymized JSON fixtures for keyless --demo & offline tests
-│   ├── data_version_v1.json                    # Initial GET /api/v1/data-version payload (abstract envelope)
+│   ├── data_version_v1.json                    # Initial GET /api/v1/data-version payload
 │   ├── data_version_v2.json                    # Bumped dataVersion GUID triggering conditional delta fetch
-│   ├── operations_normal.json                  # On-time runs for tracked stations/trains (abstract DTOs)
-│   ├── operations_delayed.json                 # Delay >= 15m breach + cancellation scenario (abstract DTOs)
-│   ├── operations_empty_delta.json             # Valid 200 delta response with empty operations & removedTrains
-│   ├── operations_statistics.json              # Daily network statistics fixture (abstract DTO)
+│   ├── operations_normal.json                  # On-time runs for tracked stations/trains (nested trains/stations DTO)
+│   ├── operations_delayed.json                 # Delay >= 15m breach + cancellation scenario (nested trains/stations DTO)
+│   ├── operations_empty_delta.json             # Valid 200 delta response with empty trains & removedTrains
+│   ├── operations_statistics.json              # Daily network statistics fixture (OperationStatisticsDto)
 │   ├── error_410.json                          # Expired/invalid ?since= cursor triggering full baseline resync
 │   ├── error_429.json                          # Rate-limit exceeded payload (with Retry-After simulation)
 │   └── error_503.json                          # Upstream transient service unavailable payload
 ├── src/
-│   └── plk_monitor/
+│   └── plk_monitor/                            # 16 implemented Python modules
 │       ├── __init__.py                         # Package version & public metadata
-│       ├── main.py                             # CLI entrypoint (--demo, --once, --check-config, --generate-daily-report)
+│       ├── __main__.py                         # Enables `python -m plk_monitor`
+│       ├── main.py                             # PollerService, CLI (--demo, --once, --check-config, --generate-daily-report), ASGI factory
 │       ├── config.py                           # Precedence loader (CLI > Env/.env > config.yaml > defaults), SecretStr
 │       ├── logging_config.py                   # Structured JSON/console logging + RedactingFilter
 │       ├── models.py                           # Typed domain models (TrainSnapshot, AlertEvent, QuotaStatus, DailyStats)
@@ -47,10 +50,11 @@ pkp_plk_delay_monitor/
 │       ├── scheduler.py                        # Adaptive 16h peak (90s) / 8h idle (300s) + churn mode + pacing guard
 │       ├── cache.py                            # CacheProtocol, InMemoryTTLCache (TTL=60s) & stale-if-error semantics
 │       ├── storage.py                          # SQLite WAL repository & PostgreSQL-ready StorageProtocol
-│       ├── alerts.py                           # Delay/cancellation threshold evaluator, persistent cooldown, SSRF webhook
+│       ├── alerts.py                           # Delay/cancellation threshold evaluator, persistent cooldown, webhook dispatch
+│       ├── ssrf.py                             # SSRF URL/DNS guard, private IP rejection, IP pinning + SNI hostname
 │       ├── daily_stats.py                      # 23:15 Europe/Warsaw aggregator, Pillow 1200x675 PNG + <=280-char tweet
 │       └── web.py                              # FastAPI /status (cache/DB only) & /health endpoints, safe error handler
-└── tests/                                      # 12-module offline deterministic test matrix (pytest + respx)
+└── tests/                                      # 13-module offline deterministic test matrix (124 tests, pytest + respx)
     ├── conftest.py                             # Temp SQLite DB, frozen UTC/Europe/Warsaw clocks, respx fixtures
     ├── unit/
     │   ├── test_rate_limiter.py                # 90/h & 900/day caps, retry reserve, restart persistence
@@ -61,21 +65,22 @@ pkp_plk_delay_monitor/
     │   ├── test_security_redaction.py          # Header/query-param log redaction & AST check against verify=False
     │   ├── test_config_validation.py           # Precedence rules, fail-fast exit 2 on missing key, regex/bounds checks
     │   ├── test_ssrf_guard.py                  # Webhook HTTPS-only, private/loopback/metadata IP rejection
+    │   ├── test_api_contract.py                # DataVersionResponse, nested/shortened /operations, OperationStatisticsDto
     │   └── test_daily_report.py                # Punctuality math, <=280-char tweet.txt, 1200x675 PNG verification
     └── integration/
         ├── test_poller_e2e.py                  # Full poller loop, 429/5xx bursts, 91st/901st quota exhaustion fallback
         ├── test_api_status_health.py           # /status stale-if-error JSON, query validation, safe 500, /health 503
-        └── test_demo_cli.py                    # Keyless --demo --once --generate-daily-report end-to-end check
+        └── test_demo_cli.py                    # Keyless --demo --once --generate-daily-report & ASGI lifespan checks
 ```
 
 ### 1.2 Four-Role Ownership Map
 
 | Path / Component | Primary Owner | Secondary Reviewer | Concrete Responsibility |
 |---|---|---|---|
-| `BLUEPRINT.md`, `src/plk_monitor/models.py`, `api_contract.py`, `__init__.py` | Architect / Tech Lead | Backend / Networking | System boundaries, dual-window quota math, `TrainDataProvider` protocol separating verified PLK paths from abstract DTOs |
-| `src/plk_monitor/main.py`, `http_client.py`, `quota.py`, `scheduler.py`, `cache.py`, `storage.py`, `alerts.py`, `daily_stats.py`, `web.py`, `config.yaml` | Backend / Networking Engineer | Architect / Tech Lead | Single-poller `httpx` client, SQLite `quota_ledger`, adaptive scheduler, `InMemoryTTLCache` + `stale-if-error`, SQLite WAL DDL, alerts, Pillow PNG + tweet generator, FastAPI endpoints |
-| `src/plk_monitor/config.py`, `logging_config.py`, `.env.example`, `.gitignore`, `.gitleaks.toml`, `.github/workflows/ci.yml` (secret scan), SSRF & TLS guards | Security / AppSec Engineer | QA / DevEx | Fail-fast `SecretStr` validation (exit `2`), `RedactingFilter`, TLS `>= 1.2`, input regex/range checks, SSRF DNS filter, safe error JSON, `gitleaks` CI |
-| `README.md`, `pyproject.toml`, `Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml`, `fixtures/*.json`, `tests/**` | QA / DevEx Engineer | Security / AppSec | 9 anonymized fixtures, keyless `--demo` UX, 12-module `pytest`/`respx` suite, non-root `UID 10001` container & healthcheck, `G1`–`G11` gates |
+| `BLUEPRINT.md`, `src/plk_monitor/models.py`, `api_contract.py`, `__init__.py` | Architect / Tech Lead | Backend / Networking | System boundaries, dual-window quota math, `TrainDataProvider` protocol separating verified PLK paths from abstract fallbacks |
+| `src/plk_monitor/main.py`, `__main__.py`, `http_client.py`, `quota.py`, `scheduler.py`, `cache.py`, `storage.py`, `alerts.py`, `daily_stats.py`, `web.py`, `config.yaml` | Backend / Networking Engineer | Architect / Tech Lead | Single-poller `httpx` client, SQLite `quota_ledger`, adaptive scheduler, `InMemoryTTLCache` + `stale-if-error`, SQLite WAL DDL, alerts, Pillow PNG + tweet generator, FastAPI endpoints |
+| `src/plk_monitor/config.py`, `logging_config.py`, `ssrf.py`, `.env.example`, `.gitignore`, `.gitleaks.toml`, `.github/workflows/ci.yml` (secret scan) | Security / AppSec Engineer | QA / DevEx | Fail-fast `SecretStr` validation (exit `2`), `RedactingFilter`, TLS `>= 1.2`, input regex/range checks, SSRF DNS filter & IP pinning, safe error JSON, `gitleaks` CI |
+| `README.md`, `STATUS.md`, `pyproject.toml`, `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `.github/workflows/ci.yml`, `fixtures/*.json`, `tests/**` | QA / DevEx Engineer | Security / AppSec | 9 anonymized fixtures, keyless `--demo` UX, 13-module `pytest`/`respx` suite (`124` tests), non-root `UID 10001` container & healthcheck, `G1`–`G11` gates |
 
 ---
 
@@ -122,32 +127,33 @@ flowchart TD
 
 References: [PKP PLK Swagger UI](https://pdp-api.plk-sa.pl/swagger/index.html) | [PKP PLK Scalar UI](https://pdp-api.plk-sa.pl/scalar/v1) | OpenAPI JSON: `https://pdp-api.plk-sa.pl/swagger/v1/swagger.json`
 
-#### A. Verified Anchors (Grounded in `pdp-api.plk-sa.pl` Documentation)
+#### A. Verified Anchors (Grounded in `pdp-api.plk-sa.pl` Docs, Live `/swagger/v1/swagger.json` & Live API v1)
 - **Base URL & Versioning**: `https://pdp-api.plk-sa.pl/api/v1` (supports path `/api/v1/...`, header `X-Api-Version: 1.0`, or query `?api-version=1.0`).
-- **Authentication**: API key header `X-API-Key: <key>` (recommended; `Authorization: Bearer <key>` and `Authorization: ApiKey <key>` also documented).
+- **Authentication**: API key header `X-API-Key: <key>` (verified on live API; `Authorization: Bearer <key>` and `Authorization: ApiKey <key>` also documented).
 - **Rate-Limit Tiers & 429**: Basic (`100 req/hour`, `1,000 req/day`), Standard (`500/h`, `5,000/day`), Premium (`2,000/h`, `20,000/day`); breaches return `HTTP 429 Too Many Requests`.
-- **Core Endpoints & Query Parameters**:
-  - `GET /api/v1/data-version` — returns current dataset version GUID.
-  - `GET /api/v1/operations` (and `/api/v1/operations/shortened`) — query params: `stations` (comma-separated station IDs), `carriersInclude`, `carriersExclude`, `since` (`dataVersion` GUID), `page` (int, default `1`), `pageSize` (int, default `1000`, max `10000`).
-  - `GET /api/v1/operations/statistics` — daily train status statistics (`?date=YYYY-MM-DD`).
-  - `GET /api/v1/dictionaries/stations` — station IDs, names, coordinates (used to map station names to numeric `station_id`s once and cache locally).
-  - `GET /api/v1/fields/{endpoint}` (+ `/csv`) — maps shortened acronym keys (e.g., `dv`, `ts`, `adm`, `ddm`, `aa`, `ad`, `pa`, `pd`) to full field names.
+- **Verified Endpoints & DTO Schemas**:
+  - `GET /api/v1/data-version` (`200 OK`) — returns `dataVersion`, `schedulesVersion`, `operationsVersion`, `timestamp` (UTC with 7-digit `.NET` fractional seconds + `Z`).
+  - `GET /api/v1/operations` (and `/api/v1/operations/shortened`, `200 OK`) — query params: `stations` (comma-separated station IDs), `carriersInclude`, `carriersExclude`, `since` (`dataVersion` GUID), `page` (int, default `1`), `pageSize` (int, clamped `1..5000` in `LivePlkApiClient`), `withPlanned=true`. Returns `generatedAt`, `dataVersion`, `pagination` (`page`, `pageSize`, `hasNextPage`), nested `trains[]` (`scheduleId`, `orderId`, `operatingDate`, `trainStatus` codes `S`/`P`/`C`/`X`/`Q`, `stations[]` with `stationId`, `plannedArrival`, `actualArrival`, `plannedDeparture`, `actualDeparture`, `arrivalDelayMinutes`, `departureDelayMinutes`, `isCancelled`), top-level `stations` map (e.g. `{"33506": "Warszawa Zachodnia"}`), optional `removedTrains`, and shortened DTO aliases (`dv`, `ts`, `pg`, `tr`, `st`, `rm`, `adm`, `ddm`, `pa`, `aa`, `pd`, `ad`, `cn`).
+  - `GET /api/v1/operations/statistics` (`200 OK`) — query `?date=YYYY-MM-DD`; returns `OperationStatisticsDto` (`generatedAt`, `date`, `totalTrains`, `notStarted`, `inProgress`, `completed`, `cancelled`, `partialCancelled`).
+  - `GET /api/v1/dictionaries/stations` (`200 OK`) — station IDs and names (verified live: `stationId=33506` = `Warszawa Zachodnia`).
+  - `GET /api/v1/dictionaries/carriers` (`200 OK`) — carrier dictionary verified on live API.
+  - `GET /api/v1/fields/{endpoint}` (+ `/csv`) — maps shortened acronym keys (`dv`, `ts`, `adm`, `ddm`, `aa`, `ad`, `pa`, `pd`, `cn`) to full field names.
 - **Delta & Timezone Semantics**:
-  - `/operations` returns `dataVersion` (`dv`) in body and `X-Data-Version` response header.
-  - `?since={dataVersion}` returns updated/new full records plus `removedTrains` (returned on `page=1` only); expired/invalid `since` returns **`HTTP 410 Gone`** (requires full baseline refresh without `since`).
-  - `generatedAt` (`ts`) is **UTC** (`Z`), whereas station timestamps (`plannedArrival`/`pa`, `actualArrival`/`aa`, `plannedDeparture`/`pd`, `actualDeparture`/`ad`) are **naive local `Europe/Warsaw` time** (CET/CEST) without offset; `arrivalDelayMinutes` (`adm`) and `departureDelayMinutes` (`ddm`) express delay minutes.
+  - `/operations` returns `dataVersion` (`dv`) in body (and supports `X-Data-Version` header fallback).
+  - `?since={dataVersion}` returns updated/new full records plus `removedTrains` (`page=1`); expired/invalid `since` returns **`HTTP 410 Gone`** (triggers cursor delete + baseline refresh without `since`).
+  - `generatedAt` (`timestamp`/`ts`) is **UTC** (`Z`, up to 7 fractional digits normalized in `api_contract.py`), whereas station timestamps (`plannedArrival`/`pa`, `actualArrival`/`aa`, `plannedDeparture`/`pd`, `actualDeparture`/`ad`) are **naive local `Europe/Warsaw` time** (CET/CEST) without offset; `arrivalDelayMinutes` (`adm`) and `departureDelayMinutes` (`ddm`) default to `0` when omitted.
 
-#### B. Abstract / Placeholder Contracts (Unverified Without Live `swagger.json` Inspection)
-Because raw `/swagger/v1/swagger.json` and live authenticated HTTP responses could not be captured from an offline sandbox, the following details are isolated inside `TrainDataProvider` (`src/plk_monitor/api_contract.py`) and explicitly marked **PLACEHOLDER**:
+#### B. Remaining Abstract / Placeholder Contracts & Fallbacks
+While `/swagger/v1/swagger.json` and core live endpoints have been verified, the following compatibility layers and unexercised edge behaviors remain isolated inside `TrainDataProvider` (`src/plk_monitor/api_contract.py`) and `config.yaml`:
 
-| Contract Surface | Abstract / Placeholder Design in Blueprint | Live Verification Target |
+| Contract Surface | Abstract / Placeholder & Fallback Design | Current Verification Status |
 |---|---|---|
-| `GET /api/v1/data-version` body | Adapter accepts either `{"dataVersion": "<guid>"}` JSON object or bare JSON string `"<guid>"`, falling back to `X-Data-Version` response header | `/swagger/v1/swagger.json` |
-| `/operations` train & cancellation fields | Normalized to `TrainOperationRecord` (`schedule_id`, `order_id`, `operating_date`, `train_number`, `carrier_code`, `station_id`, `station_name`, `planned_arrival_local`, `actual_arrival_local`, `arrival_delay_minutes`, `planned_departure_local`, `actual_departure_local`, `departure_delay_minutes`, `status`, `is_cancelled`) | `/swagger/v1/swagger.json` & `/api/v1/fields/operations` |
-| `removedTrains` element shape | Adapter accepts either `list[str]` or `list[dict]` (`{scheduleId, orderId, operatingDate}`) on `page=1` | `/swagger/v1/swagger.json` |
-| `GET /api/v1/operations/statistics` schema | Normalized to `DailyNetworkStats` (`total_trains`, `on_time_count`, `delayed_count`, `cancelled_count`); treated as optional enrichment (local SQLite snapshots are primary) | `/swagger/v1/swagger.json` |
-| `HTTP 429` headers & reset boundary | Honors `Retry-After` / `X-RateLimit-*` if present, falls back to exponential backoff + jitter; quota ledger strongly recommends default `QUOTA_TIMEZONE=UTC` (DST-invariant 24h days; non-UTC configurations must use offset-qualified hour `window_key`s) with 10% safety margin absorbing boundary skew | Live `429` response probe |
-| `/data-version` quota billing | Conservatively assumed to consume the same `100/h` & `1,000/day` bucket (every outbound HTTP request is counted) | Live Basic-tier test |
+| `trainNumber` / `carrierCode` on `/operations` | Live `trains[]` items may omit `trainNumber`/`carrierCode`; `api_contract.py` maps from `tracked_routes` (`(station_id, schedule_id)` or `station_id`) or falls back to `TRN <scheduleId>` | Verified fallback in `test_api_contract.py` |
+| Legacy flat `operations[]` & `data-version` bare string | Retained in `parse_operations_response` / `parse_data_version_response` alongside verified Swagger DTOs | Offline unit-tested |
+| `GET /api/v1/operations/statistics` punctuality split | `OperationStatisticsDto` reports status counts (`notStarted`, `inProgress`, `completed`, `cancelled`, `partialCancelled`) without `onTime`/`delayed`; local SQLite `delay_snapshots` remain primary | Verified against live `200 OK` response |
+| `HTTP 429` headers & reset boundary | Honors `Retry-After` / `X-RateLimit-*` if present, falls back to exponential backoff + jitter; `QUOTA_TIMEZONE=UTC` + `10%` safety margin absorbs boundary skew | Covered by offline `respx` + `fixtures/error_429.json`; live `429` not triggered |
+| `/data-version` quota billing | Conservatively assumed to consume the same `100/h` & `1,000/day` bucket (every outbound HTTP request is counted) | Conservative pre-send accounting |
+| `config.yaml` route IDs & demo station IDs | `station_id=33506` (`Warszawa Zachodnia`) is live-verified; `13900`/`53000` remain demo fixture IDs and `schedule_id`/`order_id` remain Abstract/Placeholder correlation fields | `33506` verified; `13900`/`53000` & `schedule_id`/`order_id` placeholder |
 
 ```python
 # src/plk_monitor/api_contract.py — Protocol Signature (Blueprint Specification)
@@ -489,30 +495,31 @@ daily_report:
   on_time_threshold_minutes: 5
 
 tracked_routes:
-  # NOTE: All station_id values below are placeholder IDs (resolve live IDs via GET /api/v1/dictionaries/stations).
-  # NOTE: schedule_id and order_id are Abstract/placeholder contract fields pending live /swagger/v1/swagger.json verification (§2.2B).
+  # NOTE: station_id=33506 ("Warszawa Zachodnia") is verified against live GET /api/v1/dictionaries/stations.
+  # NOTE: station_id 13900 & 53000 remain Abstract/Placeholder demo IDs aligned with fixtures/operations_*.json for --demo (resolve live IDs via GET /api/v1/dictionaries/stations before production use).
+  # NOTE: schedule_id and order_id remain Abstract/Placeholder correlation fields; train_number & carrier_code also serve as local metadata fallbacks when omitted in live /api/v1/operations responses.
   # station_id & carrier_code map directly to verified /api/v1/operations?stations=...&carriersInclude=...
   # storage.py maps config route_id -> SQLite tracked_routes.route_key (surrogate tracked_routes.id is route_id FK)
   # Validated (Python re.fullmatch, re.ASCII): route_id \A[A-Za-z0-9_-]{1,32}\Z, train_number (strip(" ") then \A(?=\S)[A-Za-z0-9 _-]{1,24}\Z), station_id \A[A-Za-z0-9_-]{1,32}\Z, schedule_id \A[A-Za-z0-9_-]{1,64}\Z, order_id \A[A-Za-z0-9_-]{1,16}\Z
   - route_id: "WAW-KRK-IC1300"
     train_number: "IC 1300"
     carrier_code: "IC"
-    station_id: "33506"               # Placeholder station ID; resolve via /dictionaries/stations
-    station_name: "Warszawa Centralna -> Krakow Glowny"
+    station_id: "33506"               # Verified via GET /api/v1/dictionaries/stations
+    station_name: "Warszawa Zachodnia"
     schedule_id: "SYNTH_2026_1300"    # Abstract/placeholder contract field
     order_id: "1"                     # Abstract/placeholder contract field
   - route_id: "GDN-WAW-EIP3500"
     train_number: "EIP 3500"
     carrier_code: "IC"
-    station_id: "13900"               # Placeholder station ID; resolve via /dictionaries/stations
-    station_name: "Gdansk Glowny -> Warszawa Centralna"
+    station_id: "13900"               # Abstract/placeholder demo fixture ID; resolve live ID via /dictionaries/stations
+    station_name: "Gdansk Glowny (Demo)"
     schedule_id: "SYNTH_2026_3500"    # Abstract/placeholder contract field
     order_id: "1"                     # Abstract/placeholder contract field
   - route_id: "POZ-WRO-TLK53102"
     train_number: "TLK 53102"
     carrier_code: "IC"
-    station_id: "53000"               # Placeholder station ID; resolve via /dictionaries/stations
-    station_name: "Poznan Glowny -> Wroclaw Glowny"
+    station_id: "53000"               # Abstract/placeholder demo fixture ID; resolve live ID via /dictionaries/stations
+    station_name: "Poznan Glowny (Demo)"
     schedule_id: "SYNTH_2026_53102"   # Abstract/placeholder contract field
     order_id: "1"                     # Abstract/placeholder contract field
 ```
@@ -549,30 +556,30 @@ tracked_routes:
    - `/health` executes `SELECT 1` and returns `200` (`status: "ok"|"degraded"`) or `503` (`{"status": "unhealthy", "db": "error"}`).
    - `API_DOCS_ENABLED=false` disables `/docs`, `/redoc`, and `/openapi.json` (`docs_url=None, redoc_url=None, openapi_url=None`); FastAPI/Uvicorn MUST run with `--workers 1`, `--no-server-header`, and `log_config=None` (or explicit `RedactingFilter` on `uvicorn*` loggers).
 7. **CI/CD Secret Scanning**:
-   - `.gitleaks.toml` extends default Gitleaks rules (`[extend] useDefault = true`) with a RE2-compatible, key-anchored custom `[[rules]]` (`id = "pkp-plk-api-key"`, `secretGroup = 1`, `keywords = ["x-api-key", "plk_api_key", "ocp-apim-subscription-key", "authorization", "api_key", "api-key", "apikey"]`, `regex = '''(?i)(?:^|[^A-Za-z0-9_-])(?:(?:x-api-key|plk_api_key|ocp-apim-subscription-key|api[_-]?key)["']?\s*[:=]\s*["']?|authorization["']?\s*[:=]\s*["']?(?:bearer|apikey)\s+["']?)([A-Za-z0-9._~+/=-]{16,})["']?'''`, plus `[rules.allowlist]` for documented placeholders like `your_api_key_here`) and runs in `.github/workflows/ci.yml` (`fetch-depth: 0`). This catches real leaked keys (`X-API-Key: secret_...`, `PLK_API_KEY=...`, `Authorization: Bearer ...`) with zero false positives on `DAILY_STATS_SCHEDULE_TIME`, `operations_statistics`, and `PLK_RATE_LIMIT_PER_HOUR`.
+   - `.gitleaks.toml` extends default Gitleaks rules (`[extend] useDefault = true`) with a RE2-compatible, key-anchored custom `[[rules]]` (`id = "pkp-plk-api-key"`, `secretGroup = 1`, `keywords = ["x-api-key", "plk_api_key", "ocp-apim-subscription-key", "authorization", "api_key", "api-key", "apikey"]`), `[rules.allowlist]` for documented placeholders (`your_api_key_here`, `changeme`, `replace_me`, `example`), and global `[allowlist]` paths (`^\.env\.example$`, `^BLUEPRINT\.md$`, `^tests/`). It runs in `.github/workflows/ci.yml` (`fetch-depth: 0`, `gitleaks/gitleaks-action@v2`) alongside `lint-type-test` and `docker-build-check`.
 8. **Non-Root Read-Only Container (`Dockerfile` & `docker-compose.yml`)**:
    - `Dockerfile` (`python:3.12-slim` multi-stage): creates `10001:10001` (`--no-create-home`, `/usr/sbin/nologin`), explicitly runs `mkdir -p /app/data /app/output && chown -R 10001:10001 /app/data /app/output` **before** `USER 10001:10001` (so Docker initializes empty named volumes with `10001:10001` ownership), sets `ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TMPDIR=/tmp`, defines `HEALTHCHECK` via stdlib `urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3)` (no `curl` package needed), and launches `uvicorn` with `--workers 1 --no-server-header`.
    - `docker-compose.yml`: enforces `read_only: true`, `cap_drop: ["ALL"]`, `security_opt: ["no-new-privileges:true"]`, `tmpfs: ["/tmp:noexec,nosuid,nodev,size=64m"]` (supporting Python `tempfile`, Pillow image buffers, and transient temp I/O), named volumes `plk_data:/app/data` (SQLite `monitor.db`, `-wal`, `-shm`) and `plk_output:/app/output` (daily PNG/tweet/JSON artifacts), Docker env overrides (`API_HOST=0.0.0.0`, `DATABASE_URL=sqlite:////app/data/monitor.db`, `DAILY_STATS_OUTPUT_DIR=/app/output/daily_stats`, `CONFIG_FILE=/app/config.yaml`, `FIXTURES_DIR=/app/fixtures`, `TMPDIR=/tmp`), and `profiles: ["demo"]`.
 
 ### 5.2 Keyless `--demo` Mode & Anonymized `fixtures/` Specification
 
-> **Abstract Contract Notice:** Fixture JSON schemas below model `TrainDataProvider` normalized/illustrative payloads. Field names inside `/api/v1/data-version`, `/api/v1/operations`, and `/api/v1/operations/statistics` remain **Abstract / Placeholder Contracts** until verified against `https://pdp-api.plk-sa.pl/swagger/v1/swagger.json`.
+> **Contract Alignment Notice:** `fixtures/data_version_v1.json`, `fixtures/data_version_v2.json`, `fixtures/operations_normal.json`, `fixtures/operations_delayed.json`, `fixtures/operations_empty_delta.json`, and `fixtures/operations_statistics.json` align with the verified `/swagger/v1/swagger.json` schemas (`DataVersionResponse`, nested `trains[]`/`stations[]` `/operations`, and `OperationStatisticsDto`). Station IDs `13900` (`Gdansk Glowny (Demo)`), `53000` (`Poznan Glowny (Demo)`), and `error_410.json`/`error_429.json`/`error_503.json` remain synthetic offline demo/test fixtures.
 
 | Fixture File | Simulated Scenario | Key Characteristics |
 |---|---|---|
-| `fixtures/data_version_v1.json` | Initial version check | `{"dataVersion": "2026-12-17T08:00:00Z#v101", "generatedAt": "2026-12-17T08:00:00Z"}` |
-| `fixtures/data_version_v2.json` | Bumped version | `{"dataVersion": "2026-12-17T08:01:30Z#v102", "generatedAt": "2026-12-17T08:01:30Z"}` |
-| `fixtures/operations_normal.json` | Normal on-time runs | `IC 1300` (`+1m`), `EIP 3500` (`0m`), `TLK 53102` (`+3m`), synthetic IDs only |
-| `fixtures/operations_delayed.json` | Threshold breach + cancel | `IC 1300` (`+22m`, `Running`), `EIP 3500` (`+4m`), `TLK 53102` (`Cancelled`) |
-| `fixtures/operations_empty_delta.json` | Empty delta (`?since=`) | `dataVersion: "...#v103"`, `operations: []`, `removedTrains: []` |
-| `fixtures/operations_statistics.json` | Daily network summary | Synthetic aggregate counts (`total: 4200`, `onTime: 3780`, `delayed: 390`, `cancelled: 30`) |
+| `fixtures/data_version_v1.json` | Initial version check | `{"dataVersion": "11111111-1111-4111-8111-111111111101", "schedulesVersion": "...", "operationsVersion": "...", "timestamp": "2026-12-17T08:00:00Z"}` |
+| `fixtures/data_version_v2.json` | Bumped version | `{"dataVersion": "22222222-2222-4222-8222-222222222102", ...}` |
+| `fixtures/operations_normal.json` | Normal on-time runs | Nested `trains[]` -> `stations[]` (`33506` Warszawa Zachodnia `+1m`, `13900` `0m`, `53000` `+3m`) |
+| `fixtures/operations_delayed.json` | Threshold breach + cancel | Nested `trains[]` -> `stations[]` (`33506` `+22m`, `13900` `+4m`, `53000` `trainStatus: "X"` / `isCancelled: true`) |
+| `fixtures/operations_empty_delta.json` | Empty delta (`?since=`) | `dataVersion`, `trains: []`, `removedTrains: []` |
+| `fixtures/operations_statistics.json` | Daily network summary | `OperationStatisticsDto` counts (`totalTrains: 4200`, `notStarted: 120`, `inProgress: 270`, `completed: 3780`, `cancelled: 25`, `partialCancelled: 5`) |
 | `fixtures/error_410.json` | Expired `since` cursor | HTTP `410 Gone` (`{"error": "cursor_expired"}`) -> triggers cursor reset + baseline fetch |
-| `fixtures/error_429.json` | Upstream rate limit | HTTP `429`, `Retry-After: 5` (test) / `120`, `{"error": "rate_limit_exceeded"}` |
+| `fixtures/error_429.json` | Upstream rate limit | HTTP `429`, `Retry-After` (`{"error": "rate_limit_exceeded"}`) |
 | `fixtures/error_503.json` | Transient server error | HTTP `503`, `{"error": "service_unavailable"}` -> triggers bounded retry & `stale-if-error` |
 
 Running `python -m plk_monitor --demo --once --generate-daily-report` (or `docker compose --profile demo up --build`) activates `MockPlkApiClient` while executing the **real** `DualWindowBudgeter`, `AdaptiveScheduler`, `InMemoryTTLCache`, SQLite repository, `AlertEngine`, FastAPI endpoints, and `DailyReportGenerator` without any API key.
 
-### 5.3 12-Module Offline Test Matrix (`pytest` + `respx`)
+### 5.3 13-Module Offline Test Matrix (`pytest` + `respx`, 124 Tests)
 
 1. `tests/unit/test_rate_limiter.py` — `90/h` & `900/day` enforcement, retry reserve isolation, pre-send counting, restart persistence.
 2. `tests/unit/test_scheduler.py` — `90s` peak (`06:00–21:59`) / `300s` idle (`22:00–05:59`), `Europe/Warsaw` DST, `736` base ticks, Two-Call <-> Single-Call switch & dynamic pacing.
@@ -582,10 +589,11 @@ Running `python -m plk_monitor --demo --once --generate-daily-report` (or `docke
 6. `tests/unit/test_security_redaction.py` — `RedactingFilter` on `X-API-Key`, `Authorization`, `Ocp-Apim-Subscription-Key`, `Cookie`, `?api_key=`; TLS `>= 1.2` & zero `verify=False` AST check.
 7. `tests/unit/test_config_validation.py` — CLI > Env > YAML > Defaults precedence, `DEMO_MODE=false` + blank/placeholder key exit `2`, regex/bounds errors.
 8. `tests/unit/test_ssrf_guard.py` — Rejects `http://`, embedded credentials, `127.0.0.1`, `10.0.0.0/8`, `169.254.169.254`, `::1`, `::ffff:127.0.0.1`, non-global IPs, and redirects; verifies IP pinning + `sni_hostname`.
-9. `tests/unit/test_daily_report.py` — Punctuality math, `<= 280`-char `tweet.txt`, `1200x675` valid PNG, `stats.json`.
-10. `tests/integration/test_poller_e2e.py` — Full poller + budgeter + SQLite + cache under `429` burst, `5xx` fallback, `91st`/`901st` quota exhaustion (0 HTTP calls), and restart recovery.
-11. `tests/integration/test_api_status_health.py` — `/status` fresh vs `stale-if-error` vs cold-start `503`, query param validation (`422` on trailing `\n`, `200` empty list on unknown valid `route_id`), safe `500` JSON, `/health` DB failure `503`.
-12. `tests/integration/test_demo_cli.py` — `--demo --once --generate-daily-report` end-to-end DB + Twitter artifacts.
+9. `tests/unit/test_api_contract.py` — `DataVersionResponse` (`.NET` 7-digit fractional timestamp, bare string, `X-Data-Version` header), nested & shortened `/operations` DTOs, `OperationStatisticsDto`, `MockPlkApiClient`.
+10. `tests/unit/test_daily_report.py` — Punctuality math, `<= 280`-char `tweet.txt`, `1200x675` valid PNG, `stats.json`.
+11. `tests/integration/test_poller_e2e.py` — Full poller + budgeter + SQLite + cache under `429` burst, `5xx` fallback, `91st`/`901st` quota exhaustion (0 HTTP calls), and restart recovery.
+12. `tests/integration/test_api_status_health.py` — `/status` fresh vs `stale-if-error` vs cold-start `503`, query param validation (`422` on trailing `\n`, `200` empty list on unknown valid `route_id`), safe `500` JSON, `/health` DB failure `503`.
+13. `tests/integration/test_demo_cli.py` — `--demo --once --generate-daily-report` end-to-end DB + Twitter artifacts, `--check-config` exit `2`, ASGI lifespan startup.
 
 ### 5.4 Pre-First-Push Verification Gates (`G1`–`G11`)
 
@@ -605,23 +613,20 @@ Running `python -m plk_monitor --demo --once --generate-daily-report` (or `docke
 
 ---
 
-## 6. Weekend Execution Roadmap
+## 6. Weekend Execution Roadmap (Completed MVP Scope)
 
-### Friday Evening (2.5–3 h) — Bootstrap, Security Scaffolding & Contracts
-1. **Repo & Hygiene Setup (45 min)**: Initialize repo, `pyproject.toml`, `.gitignore`, `.env.example`, `.gitleaks.toml`, `.github/workflows/ci.yml`, `config.yaml`, and `src/plk_monitor/` skeleton.
-2. **Config, Redacting Logger & Fixtures (60 min)**: Implement Pydantic Settings precedence, `validate_runtime_secrets()` (exit `2`), `RedactingFilter`, strict `SSLContext` factory, and the 9 anonymized `fixtures/*.json` files.
-3. **SQLite WAL Repository & Models (45 min)**: Implement `models.py` and `storage.py` with the 5-table SQLite WAL DDL (`tracked_routes`, `delay_snapshots`, `sent_alerts`, `quota_ledger`, `poller_state`).
-- **Friday Checkpoint**: `ruff check .`, `mypy src/`, `gitleaks detect`, `test_config_validation.py`, and `test_security_redaction.py` pass.
+### Friday Evening (2.5–3 h) — Bootstrap, Security Scaffolding & Contracts (`DONE`)
+1. **Repo & Hygiene Setup**: Initialized repo, `pyproject.toml`, `.gitignore`, `.env.example`, `.gitleaks.toml`, `.github/workflows/ci.yml`, `config.yaml`, and `src/plk_monitor/` package structure.
+2. **Config, Redacting Logger & Fixtures**: Implemented Pydantic Settings precedence, `validate_runtime_secrets()` (exit `2`), `RedactingFilter`, strict `SSLContext` factory, and 9 anonymized `fixtures/*.json` files.
+3. **SQLite WAL Repository & Models**: Implemented `models.py` and `storage.py` with the 5-table SQLite WAL DDL (`tracked_routes`, `delay_snapshots`, `sent_alerts`, `quota_ledger`, `poller_state`).
 
-### Saturday (6–7 h) — Quota Engine, Resilient Poller, API & Daily Twitter Card
-1. **Dual-Window Budgeter & Adaptive Scheduler (90 min)**: Implement atomic `quota_ledger` (`90/h`, `900/day`, `44` retry reserve), Two-Call <-> Single-Call churn switch, Dynamic Pacing Guard, and `16h peak (90s) / 8h idle (300s)` scheduler. Write `test_rate_limiter.py` & `test_scheduler.py`.
-2. **Single Poller, Retries & TTL/`stale-if-error` Cache (90 min)**: Implement `TrainDataProvider` (`LivePlkApiClient` + `MockPlkApiClient`), `httpx` client (`MAX_RETRIES=2`, clamped `Retry-After`, full-jitter backoff, `410` cursor reset), and `InMemoryTTLCache` (`60s`). Write `test_http_retry.py` & `test_cache_stale.py`.
-3. **Alerts, SSRF Guard & FastAPI Endpoints (90 min)**: Implement `AlertEngine` (`sent_alerts` 60m cooldown), SSRF-checked HTTPS webhook, safe error handler, `/status`, and `/health`. Write `test_alert_dedup.py`, `test_ssrf_guard.py`, `test_api_status_health.py`.
-4. **Daily Twitter Summary & Pillow Card (90 min)**: Implement `23:15 Europe/Warsaw` daily aggregation -> `<= 280`-char `tweet.txt` + `1200x675` `summary_card.png` + `stats.json`. Write `test_daily_report.py`, `test_poller_e2e.py`, `test_demo_cli.py`.
-- **Saturday Checkpoint**: All 12 `pytest` modules pass offline; `python -m plk_monitor --demo --once --generate-daily-report` populates SQLite and outputs `tweet.txt` + `summary_card.png`.
+### Saturday (6–7 h) — Quota Engine, Resilient Poller, API & Daily Twitter Card (`DONE`)
+1. **Dual-Window Budgeter & Adaptive Scheduler**: Implemented atomic `quota_ledger` (`90/h`, `900/day`, `44` retry reserve), Two-Call <-> Single-Call churn switch, Dynamic Pacing Guard, and `16h peak (90s) / 8h idle (300s)` scheduler (`test_rate_limiter.py`, `test_scheduler.py`).
+2. **Single Poller, Retries & TTL/`stale-if-error` Cache**: Implemented `TrainDataProvider` (`LivePlkApiClient` + `MockPlkApiClient`), `httpx` client (`MAX_RETRIES=2`, clamped `Retry-After`, full-jitter backoff, `410` cursor reset), and `InMemoryTTLCache` (`60s`) (`test_http_retry.py`, `test_cache_stale.py`, `test_api_contract.py`).
+3. **Alerts, SSRF Guard & FastAPI Endpoints**: Implemented `AlertEngine` (`sent_alerts` 60m cooldown), `ssrf.py` HTTPS webhook guard + IP pinning, safe error handler, `/status`, and `/health` (`test_alert_dedup.py`, `test_ssrf_guard.py`, `test_api_status_health.py`).
+4. **Daily Twitter Summary & Pillow Card**: Implemented `23:15 Europe/Warsaw` daily aggregation -> `<= 280`-char `tweet.txt` + `1200x675` `summary_card.png` + `stats.json` (`test_daily_report.py`, `test_poller_e2e.py`, `test_demo_cli.py`).
 
-### Sunday (3–4 h) — Containerization, Docs & Gate Sign-Off
-1. **Docker & Compose Hardening (60 min)**: Author multi-stage non-root `Dockerfile` (`mkdir`/`chown 10001:10001 /app/data /app/output` before `USER 10001:10001`, stdlib `urllib.request` `HEALTHCHECK`, `uvicorn --workers 1 --no-server-header`) and `docker-compose.yml` (`read_only: true`, `cap_drop: ALL`, `tmpfs /tmp`, named volumes `plk_data`/`plk_output`, `demo` profile).
-2. **Portfolio Polish & Live Swagger Cross-Check Prep (60 min)**: Finalize `README.md` with sample generated card preview, demo quickstart, and Swagger/Scalar contract checklist for live API key onboarding.
-3. **Full Gate Verification (`G1`–`G11`) & Push (60 min)**: Execute all 11 gates `G1`–`G11`, review `git status`, tag `v0.1.0-mvp`, and push to GitHub with green CI.
-- **Sunday Checkpoint**: All `G1`–`G11` pass locally and in `.github/workflows/ci.yml`.
+### Sunday (3–4 h) — Containerization, Docs, Live API Verification & CI (`DONE`)
+1. **Docker & Compose Hardening**: Authored multi-stage non-root `Dockerfile` (`mkdir`/`chown 10001:10001 /app/data /app/output` before `USER 10001:10001`, stdlib `urllib.request` `HEALTHCHECK`, `uvicorn --workers 1 --no-server-header`) and `docker-compose.yml` (`read_only: true`, `cap_drop: ALL`, `tmpfs /tmp`, named volumes `plk_data`/`plk_output`, `demo` & `live` profiles).
+2. **Live PKP PLK API v1 & Swagger Verification**: Verified `/swagger/v1/swagger.json`, `/api/v1/data-version`, `/api/v1/dictionaries/stations` (`33506` = `Warszawa Zachodnia`), `/api/v1/dictionaries/carriers`, `/api/v1/operations`, `/api/v1/operations/statistics`, and live oneshot CLI report generation.
+3. **Gates & CI Verification**: Local `ruff`, `mypy`, `pytest` (`124` tests) and GitHub Actions CI (`lint-type-test`, `secret-scan`, `docker-build-check`) green; see [`STATUS.md`](./STATUS.md) for current gate status and remaining production-onboarding items.
