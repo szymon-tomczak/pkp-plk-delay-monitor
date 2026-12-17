@@ -1,0 +1,170 @@
+"""Unit tests for PKP PLK API contract normalization and MockPlkApiClient fixtures."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import pytest
+
+from plk_monitor.api_contract import (
+    ApiContractError,
+    MockPlkApiClient,
+    parse_data_version_response,
+    parse_operations_response,
+    parse_statistics_response,
+)
+from plk_monitor.config import TrackedRouteConfig
+from plk_monitor.models import TrainStatus
+
+
+def test_parse_data_version_variants() -> None:
+    # Full Swagger DataVersionResponse with 7-digit .NET timestamp
+    dv = parse_data_version_response(
+        {
+            "dataVersion": "3b150a53-85ec-4e66-9eb6-41b8325f395c",
+            "schedulesVersion": "sched-1",
+            "operationsVersion": "ops-1",
+            "timestamp": "2026-12-17T19:22:02.3780164Z",
+        }
+    )
+    assert dv.data_version == "3b150a53-85ec-4e66-9eb6-41b8325f395c"
+    assert dv.schedules_version == "sched-1"
+    assert dv.operations_version == "ops-1"
+    assert dv.generated_at == datetime(2026, 12, 17, 19, 22, 2, 378016, tzinfo=UTC)
+
+    # Bare string and header fallback
+    assert parse_data_version_response('"bare-guid-1"').data_version == "bare-guid-1"
+    assert (
+        parse_data_version_response({}, headers={"X-Data-Version": "hdr-guid-2"}).data_version
+        == "hdr-guid-2"
+    )
+
+    with pytest.raises(ApiContractError):
+        parse_data_version_response({})
+
+
+def test_parse_operations_swagger_omitted_fields_and_shortened() -> None:
+    routes = [
+        TrackedRouteConfig(
+            route_id="WAW-KRK-IC1300",
+            train_number="IC 1300",
+            carrier_code="IC",
+            station_id="33506",
+            station_name="Warszawa Zachodnia",
+            schedule_id="2027",
+            order_id="1",
+        )
+    ]
+
+    # Live-style payload with omitted delays and omitted isCancelled/removedTrains
+    live_payload = {
+        "generatedAt": "2026-12-17T19:22:02.3780164Z",
+        "dataVersion": "dv-live-1",
+        "pagination": {"page": 1, "pageSize": 3, "hasNextPage": True},
+        "trains": [
+            {
+                "scheduleId": 2027,
+                "orderId": 699071039,
+                "operatingDate": "2026-12-18",
+                "trainStatus": "S",
+                "stations": [
+                    {
+                        "stationId": 33506,
+                        "plannedArrival": "2026-12-18T19:35:00",
+                        "actualArrival": "2026-12-18T19:35:00",
+                    },
+                    {
+                        "stationId": 35006,
+                        "plannedArrival": "2026-12-18T19:30:00",
+                    },
+                ],
+            }
+        ],
+        "stations": {"33506": "Warszawa Zachodnia", "35006": "Warszawa Srodmiescie WKD"},
+    }
+    page = parse_operations_response(
+        live_payload,
+        tracked_routes=routes,
+        station_filter={"33506"},
+    )
+    assert page.data_version == "dv-live-1"
+    assert page.has_next_page is True
+    assert len(page.operations) == 1
+    rec = page.operations[0]
+    assert rec.train_number == "IC 1300"
+    assert rec.station_name == "Warszawa Zachodnia"
+    assert rec.arrival_delay_minutes == 0
+    assert rec.departure_delay_minutes == 0
+    assert rec.status == TrainStatus.SCHEDULED
+    assert rec.is_cancelled is False
+
+    # Shortened DTO + removedTrains objects
+    short_payload = {
+        "ts": "2026-12-17T19:25:00Z",
+        "dv": "dv-short-2",
+        "pg": {"p": 2, "hn": False},
+        "tr": [
+            {
+                "sid": 53102,
+                "oid": 99,
+                "od": "2026-12-17",
+                "s": "Q",
+                "st": [{"id": 53000, "adm": 17, "ddm": 18, "cn": True}],
+            }
+        ],
+        "rm": [{"sid": 100, "oid": 200, "od": "2026-12-17"}],
+        "st": {"53000": "Poznan Glowny"},
+    }
+    short_page = parse_operations_response(short_payload)
+    assert short_page.page == 2
+    assert short_page.removed_trains == ["100:200:2026-12-17"]
+    assert short_page.operations[0].status == TrainStatus.CANCELLED
+    assert short_page.operations[0].is_cancelled is True
+    assert short_page.operations[0].departure_delay_minutes == 18
+
+
+def test_parse_statistics_swagger_and_legacy() -> None:
+    stats = parse_statistics_response(
+        {
+            "generatedAt": "2026-12-17T23:15:00Z",
+            "date": "2026-12-17T00:00:00",
+            "totalTrains": 4200,
+            "notStarted": 120,
+            "inProgress": 270,
+            "completed": 3780,
+            "cancelled": 25,
+            "partialCancelled": 5,
+        }
+    )
+    assert stats is not None
+    assert stats.operating_date == date(2026, 12, 17)
+    assert stats.total_trains == 4200
+    assert stats.cancelled_count == 30
+    assert stats.completed_count == 3780
+    assert stats.partial_cancelled_count == 5
+
+
+async def test_mock_plk_api_client_reads_all_fixtures(project_root: Path) -> None:
+    fixtures_dir = project_root / "fixtures"
+    client = MockPlkApiClient(fixtures_dir, scenario="delayed")
+
+    dv1 = await client.check_data_version()
+    dv2 = await client.check_data_version()
+    assert dv1.data_version != dv2.data_version
+
+    ops = await client.fetch_operations(stations=["33506", "13900", "53000"])
+    assert len(ops.operations) == 3
+    assert ops.operations[0].arrival_delay_minutes == 22
+    assert ops.operations[2].status == TrainStatus.CANCELLED
+    assert ops.operations[2].is_cancelled is True
+
+    empty_client = MockPlkApiClient(fixtures_dir, scenario="empty")
+    empty_ops = await empty_client.fetch_operations(stations=["33506"], since=dv1.data_version)
+    assert empty_ops.operations == []
+    assert empty_ops.removed_trains == []
+
+    stats = await client.fetch_daily_statistics(date(2026, 12, 17))
+    assert stats is not None
+    assert stats.total_trains == 4200
+    assert stats.cancelled_count == 30

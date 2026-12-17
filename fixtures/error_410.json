@@ -1,0 +1,8 @@
+{
+  "error": "Gone",
+  "message": "The supplied since dataVersion cursor has expired.",
+  "details": "Delta history no longer covers requested since cursor; fetch full baseline without since.",
+  "timestamp": "2026-12-17T08:03:00Z",
+  "path": "/api/v1/operations",
+  "traceId": "demo-trace-410"
+}

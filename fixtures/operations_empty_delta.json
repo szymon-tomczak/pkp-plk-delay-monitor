@@ -1,0 +1,15 @@
+{
+  "generatedAt": "2026-12-17T08:03:00Z",
+  "dataVersion": "33333333-3333-4333-8333-333333333103",
+  "since": "22222222-2222-4222-8222-222222222102",
+  "pagination": {
+    "page": 1,
+    "pageSize": 1000,
+    "totalCount": 0,
+    "totalPages": 0,
+    "hasNextPage": false
+  },
+  "trains": [],
+  "removedTrains": [],
+  "stations": {}
+}

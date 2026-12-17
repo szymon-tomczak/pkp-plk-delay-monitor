@@ -1,0 +1,66 @@
+app:
+  timezone: "Europe/Warsaw"
+  quota_timezone: "UTC"
+  demo_mode: false
+  fixtures_dir: "./fixtures"
+
+plk_api:
+  base_url: "https://pdp-api.plk-sa.pl/api/v1"
+  auth_header: "X-API-Key"
+  rate_limit_per_hour: 100
+  rate_limit_per_day: 1000
+  safety_margin_percent: 10
+  connect_timeout_seconds: 5.0
+  read_timeout_seconds: 10.0
+  max_retries: 2
+  retry_backoff_base_seconds: 2.0
+  retry_backoff_cap_seconds: 60.0
+  retry_after_max_seconds: 900
+
+polling:
+  peak_window_start_hour: 6
+  peak_window_end_hour: 22
+  peak_interval_seconds: 90
+  idle_interval_seconds: 300
+  cache_ttl_seconds: 60
+  churn_switch_threshold: 0.50
+  delta_reserve_floor: 15
+  retry_reserve_daily: 44
+
+alerts:
+  delay_threshold_minutes: 15
+  cooldown_minutes: 60
+  alert_on_cancellation: true
+
+daily_report:
+  output_dir: "./output/daily_stats"
+  schedule_time: "23:15"
+  on_time_threshold_minutes: 5
+
+tracked_routes:
+  # NOTE: All station_id values below are placeholder IDs (resolve live IDs via GET /api/v1/dictionaries/stations).
+  # NOTE: schedule_id and order_id are Abstract/placeholder contract fields pending live /swagger/v1/swagger.json verification (§2.2B).
+  # station_id & carrier_code map directly to verified /api/v1/operations?stations=...&carriersInclude=...
+  # storage.py maps config route_id -> SQLite tracked_routes.route_key (surrogate tracked_routes.id is route_id FK)
+  # Validated (Python re.fullmatch, re.ASCII): route_id \A[A-Za-z0-9_-]{1,32}\Z, train_number (strip(" ") then \A(?=\S)[A-Za-z0-9 _-]{1,24}\Z), station_id \A[A-Za-z0-9_-]{1,32}\Z, schedule_id \A[A-Za-z0-9_-]{1,64}\Z, order_id \A[A-Za-z0-9_-]{1,16}\Z
+  - route_id: "WAW-KRK-IC1300"
+    train_number: "IC 1300"
+    carrier_code: "IC"
+    station_id: "33506"               # Placeholder station ID; resolve via /dictionaries/stations
+    station_name: "Warszawa Centralna -> Krakow Glowny"
+    schedule_id: "SYNTH_2026_1300"    # Abstract/placeholder contract field
+    order_id: "1"                     # Abstract/placeholder contract field
+  - route_id: "GDN-WAW-EIP3500"
+    train_number: "EIP 3500"
+    carrier_code: "IC"
+    station_id: "13900"               # Placeholder station ID; resolve via /dictionaries/stations
+    station_name: "Gdansk Glowny -> Warszawa Centralna"
+    schedule_id: "SYNTH_2026_3500"    # Abstract/placeholder contract field
+    order_id: "1"                     # Abstract/placeholder contract field
+  - route_id: "POZ-WRO-TLK53102"
+    train_number: "TLK 53102"
+    carrier_code: "IC"
+    station_id: "53000"               # Placeholder station ID; resolve via /dictionaries/stations
+    station_name: "Poznan Glowny -> Wroclaw Glowny"
+    schedule_id: "SYNTH_2026_53102"   # Abstract/placeholder contract field
+    order_id: "1"                     # Abstract/placeholder contract field

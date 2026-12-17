@@ -1,0 +1,90 @@
+services:
+  plk-monitor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["demo"]
+    ports:
+      - "8000:8000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m
+    volumes:
+      - plk_data:/app/data
+      - plk_output:/app/output
+    environment:
+      DEMO_MODE: "true"
+      API_HOST: "0.0.0.0"
+      API_PORT: "8000"
+      DATABASE_URL: "sqlite:////app/data/monitor.db"
+      DAILY_STATS_OUTPUT_DIR: "/app/output/daily_stats"
+      CONFIG_FILE: "/app/config.yaml"
+      FIXTURES_DIR: "/app/fixtures"
+      TMPDIR: "/tmp"
+      LOG_LEVEL: "INFO"
+      LOG_FORMAT: "json"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  plk-monitor-live:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["live"]
+    ports:
+      - "8000:8000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m
+    volumes:
+      - plk_data:/app/data
+      - plk_output:/app/output
+    environment:
+      DEMO_MODE: "false"
+      PLK_API_KEY: "${PLK_API_KEY:-}"
+      ALERT_WEBHOOK_URL: "${ALERT_WEBHOOK_URL:-}"
+      API_HOST: "0.0.0.0"
+      API_PORT: "8000"
+      DATABASE_URL: "sqlite:////app/data/monitor.db"
+      DAILY_STATS_OUTPUT_DIR: "/app/output/daily_stats"
+      CONFIG_FILE: "/app/config.yaml"
+      FIXTURES_DIR: "/app/fixtures"
+      TMPDIR: "/tmp"
+      LOG_LEVEL: "INFO"
+      LOG_FORMAT: "json"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  plk_data:
+  plk_output:

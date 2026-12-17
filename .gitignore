@@ -1,0 +1,29 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# SQLite databases & local runtime artifacts
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+data/
+output/
+logs/
+
+# Python & tooling caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/

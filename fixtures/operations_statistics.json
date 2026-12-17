@@ -1,0 +1,10 @@
+{
+  "generatedAt": "2026-12-17T23:15:00Z",
+  "date": "2026-12-17T00:00:00",
+  "totalTrains": 4200,
+  "notStarted": 120,
+  "inProgress": 270,
+  "completed": 3780,
+  "cancelled": 25,
+  "partialCancelled": 5
+}

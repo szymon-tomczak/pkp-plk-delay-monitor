@@ -1,0 +1,32 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "pkp-plk-api-key"
+description = "PKP PLK API key or auth header secret"
+secretGroup = 1
+keywords = [
+    "x-api-key",
+    "plk_api_key",
+    "ocp-apim-subscription-key",
+    "authorization",
+    "api_key",
+    "api-key",
+    "apikey",
+]
+regex = '''(?i)(?:^|[^A-Za-z0-9_-])(?:(?:x-api-key|plk_api_key|ocp-apim-subscription-key|api[_-]?key)["']?\s*[:=]\s*["']?|authorization["']?\s*[:=]\s*["']?(?:bearer|apikey)\s+["']?)([A-Za-z0-9._~+/=-]{16,})["']?'''
+
+[rules.allowlist]
+regexes = [
+    '''your_api_key_here''',
+    '''changeme''',
+    '''replace_me''',
+    '''example''',
+]
+[allowlist]
+description = "Allow placeholder values in docs, example env, and offline tests"
+paths = [
+    '''^\.env\.example$''',
+    '''^BLUEPRINT\.md$''',
+    '''^tests/''',
+]
