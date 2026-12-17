@@ -180,18 +180,82 @@
     return { label: "W NORMIE", tone: "good", severity: 1 };
   }
 
+  const CARRIER_TONES = {
+    IC: "ic",
+    PR: "pr",
+    "KMŁ": "kml",
+    KML: "kml",
+    KM: "reg",
+    KS: "reg",
+    "ŁKA": "reg",
+    LKA: "reg",
+    SKM: "reg",
+  };
+  const EMPTY_CARRIER_LABEL = "brak przewoźnika";
+
+  function normalizeCarriersList(rawCarriers, fallbackCarrierCode) {
+    const seen = new Set();
+    const result = [];
+    if (Array.isArray(rawCarriers)) {
+      for (const entry of rawCarriers) {
+        const code = safeText(entry, "");
+        if (code && !seen.has(code)) {
+          seen.add(code);
+          result.push(code);
+        }
+      }
+    }
+    const fallback = safeText(fallbackCarrierCode, "");
+    if (fallback && !seen.has(fallback)) {
+      seen.add(fallback);
+      result.push(fallback);
+    }
+    return result;
+  }
+
+  function createCarrierBadge(code) {
+    const badge = document.createElement("span");
+    const clean = safeText(code, "");
+    if (!clean) {
+      badge.className = "carrier-badge carrier-badge--empty";
+      badge.textContent = EMPTY_CARRIER_LABEL;
+      badge.title = "Brak informacji o przewoźniku w rekordzie";
+      return badge;
+    }
+    const tone = CARRIER_TONES[clean.toUpperCase()] || "";
+    badge.className = tone ? `carrier-badge carrier-badge--${tone}` : "carrier-badge";
+    badge.textContent = clean;
+    badge.title = `Przewoźnik: ${clean}`;
+    return badge;
+  }
+
+  function createCarrierBadgesGroup(carriers) {
+    const wrap = document.createElement("span");
+    wrap.className = "carrier-badges";
+    if (!Array.isArray(carriers) || carriers.length === 0) {
+      wrap.appendChild(createCarrierBadge(""));
+      return wrap;
+    }
+    for (const code of carriers) {
+      wrap.appendChild(createCarrierBadge(code));
+    }
+    return wrap;
+  }
+
   function buildDisplayItems(doc) {
     if (Array.isArray(doc.trains) && doc.trains.length > 0) {
       return doc.trains
         .map((train) => {
           const status = classifyTrainCourse(train);
+          const carriers = normalizeCarriersList(train.carriers, train.carrier_code);
           return {
             kind: "train",
             key: safeText(train.course_id, safeText(train.route_key, "")),
             routeKey: safeText(train.route_key, ""),
             trainNumber: safeText(train.train_number),
             trainName: safeText(train.train_name, ""),
-            carrierCode: safeText(train.carrier_code, ""),
+            carrierCode: carriers[0] || "",
+            carriers,
             stationName: safeText(train.station_name),
             delayMinutes: numOrNull(train.delay_minutes),
             meanDelayMinutes: numOrNull(train.delay_minutes),
@@ -218,13 +282,15 @@
     return doc.routes
       .map((route) => {
         const status = classifyRoute(route);
+        const carriers = normalizeCarriersList(route.carriers, route.carrier_code);
         return {
           kind: "route",
           key: safeText(route.route_key, ""),
           routeKey: safeText(route.route_key, ""),
           trainNumber: safeText(route.train_number),
           trainName: "",
-          carrierCode: safeText(route.carrier_code, ""),
+          carrierCode: carriers[0] || "",
+          carriers,
           stationName: safeText(route.station_name),
           delayMinutes: numOrNull(route.max_delay_minutes),
           meanDelayMinutes: numOrNull(route.mean_delay_minutes),
@@ -543,12 +609,14 @@
     for (const route of doc.routes) {
       const station = safeText(route.station_name);
       const courses = intOr(route.unique_courses);
+      const carriers = normalizeCarriersList(route.carriers, route.carrier_code);
+
       const chip = document.createElement("span");
       chip.className = "station-chip";
       const label = document.createTextNode(`${station}: `);
       const count = document.createElement("strong");
       count.textContent = String(courses);
-      chip.append(label, count);
+      chip.append(label, count, createCarrierBadgesGroup(carriers));
       strip.appendChild(chip);
 
       if (!seenStations.has(station)) {
@@ -624,12 +692,7 @@
         idGroup.appendChild(nameEl);
       }
 
-      if (item.carrierCode) {
-        const carrier = document.createElement("span");
-        carrier.className = "carrier-badge";
-        carrier.textContent = item.carrierCode;
-        idGroup.appendChild(carrier);
-      }
+      idGroup.appendChild(createCarrierBadgesGroup(item.carriers));
 
       const tag = document.createElement("span");
       tag.className = `status-tag status-tag--${item.status.tone}`;
@@ -692,9 +755,9 @@
       const opt = document.createElement("option");
       opt.value = item.key;
       const namePart = item.trainName ? ` „${item.trainName}”` : "";
-      const carrierPart = item.carrierCode ? ` [${item.carrierCode}]` : "";
+      const carrierLabel = item.carriers.length > 0 ? item.carriers.join(", ") : EMPTY_CARRIER_LABEL;
       opt.textContent =
-        `${item.trainNumber}${namePart}${carrierPart} — ${item.stationName} (${item.status.label})`;
+        `${item.trainNumber}${namePart} [${carrierLabel}] — ${item.stationName} (${item.status.label})`;
       fragment.appendChild(opt);
     }
     els.receiptRouteSelect.replaceChildren(fragment);
@@ -813,7 +876,8 @@
       const trainLabel = item.trainName ? `${item.trainNumber} ${item.trainName}` : item.trainNumber;
       drawRow(ctx, "POCIĄG", trainLabel.slice(0, 26), y, true);
       y += 34;
-      drawRow(ctx, "PRZEWOŹNIK", item.carrierCode || "—", y);
+      const carrierText = item.carriers.length > 0 ? item.carriers.join(", ") : EMPTY_CARRIER_LABEL;
+      drawRow(ctx, "PRZEWOŹNIK", carrierText.slice(0, 22), y);
       y += 34;
       ctx.font = "20px ui-monospace, Consolas, monospace";
       ctx.fillStyle = "#111827";
