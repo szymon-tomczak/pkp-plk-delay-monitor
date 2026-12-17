@@ -7,37 +7,47 @@
     http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';"
   >
-  <title>PKP PLK Delay Monitor</title>
+  <title>Monitor opóźnień kolejowych — niezależny projekt</title>
   <link rel="stylesheet" href="./styles.css">
   <script src="./app.js" defer></script>
 </head>
 <body>
-  <div class="top-banner" role="region" aria-label="Status danych i zastrzeżenie">
+  <div id="top-banner" class="top-banner" data-mode="demo" role="region" aria-label="Status danych i zastrzeżenie">
     <div class="container top-banner__inner">
       <div class="top-banner__status">
         <span id="mode-badge" class="badge badge--demo">ŁADOWANIE…</span>
-        <span class="top-banner__meta">
-          Aktualizacja: <strong id="updated-at">—</strong>
-          <span class="sep" aria-hidden="true">·</span>
-          Data operacyjna: <strong id="operating-date">—</strong>
+        <div class="top-banner__meta">
+          <span class="meta-chip">
+            <span class="meta-chip__label">Aktualizacja:</span>
+            <strong id="updated-at">—</strong>
+          </span>
+          <span class="meta-chip">
+            <span class="meta-chip__label">Dzień operacyjny:</span>
+            <strong id="operating-date">—</strong>
+          </span>
+        </div>
+      </div>
+      <div class="top-banner__notes">
+        <span id="mode-note" class="top-banner__mode-note"></span>
+        <span class="top-banner__disclaimer">
+          Prywatny, niezależny projekt edukacyjno-informacyjny — niepowiązany z PKP Intercity, PKP PLK ani grupą PKP.
         </span>
       </div>
-      <p class="top-banner__disclaimer">
-        <span id="mode-note"></span>
-        Dane dotyczą wyłącznie monitorowanych stacji, a nie całej sieci PKP PLK.
-      </p>
     </div>
   </div>
 
   <header class="page-header">
     <div class="container page-header__inner">
-      <div>
-        <p class="eyebrow">PKP PLK Train Delay &amp; Punctuality Monitor · Publikacja dzienna</p>
+      <div class="page-header__title-group">
+        <p class="eyebrow">Niezależny projekt edukacyjno-informacyjny · Publikacja dzienna</p>
         <h1>Monitor opóźnień kolejowych</h1>
+        <p class="page-header__lead">
+          Zestawienie punktualności i opóźnień na wybranych, monitorowanych stacjach (nie obejmuje całej sieci kolejowej).
+        </p>
       </div>
       <div class="page-header__actions">
         <button id="reload-btn" class="btn btn--secondary" type="button">
-          Odśwież stats.json
+          Odśwież dane
         </button>
       </div>
     </div>
@@ -49,8 +59,8 @@
 
     <section aria-labelledby="kpi-heading" class="section">
       <div class="section__head">
-        <h2 id="kpi-heading">Podsumowanie dnia (unikalne kursy)</h2>
-        <span id="kpi-breakdown" class="muted">Oczekiwanie na dane…</span>
+        <h2 id="kpi-heading">Podsumowanie dnia</h2>
+        <span id="kpi-breakdown" class="breakdown-pill">Oczekiwanie na dane…</span>
       </div>
 
       <div class="kpi-grid">
@@ -81,60 +91,32 @@
     </section>
 
     <div class="workspace-grid section">
-      <section aria-labelledby="trend-heading" class="panel">
-        <div class="panel__head">
-          <div>
-            <h2 id="trend-heading">Trend z ostatnich dni</h2>
-            <p id="trend-sub" class="panel__sub">—</p>
-          </div>
-          <label class="field field--inline">
-            <span class="field__label">Wskaźnik</span>
-            <select id="trend-metric-select" class="field__control">
-              <option value="punctuality">Punktualność (%)</option>
-              <option value="mean">Średnie opóźnienie (min)</option>
-              <option value="max">Maks. opóźnienie (min)</option>
-            </select>
-          </label>
-        </div>
-        <div id="trend-chart" class="chart" aria-live="polite"></div>
-        <p id="trend-note" class="muted chart-note"></p>
-      </section>
-
-      <section aria-labelledby="method-heading" class="panel">
-        <div class="panel__head">
-          <div>
-            <h2 id="method-heading">Metodologia</h2>
-            <p class="panel__sub">Jak liczymy te liczby.</p>
-          </div>
-        </div>
-        <dl id="method-list" class="method-list"></dl>
-        <ul id="method-notes" class="method-notes"></ul>
-      </section>
-    </div>
-
-    <div class="workspace-grid">
-      <section aria-labelledby="routes-heading" class="panel">
+      <section aria-labelledby="routes-heading" class="panel panel--routes">
         <div class="panel__head">
           <div>
             <h2 id="routes-heading">Obserwowane trasy</h2>
-            <p class="panel__sub">Kliknij trasę, aby wybrać ją do paragonu.</p>
+            <p class="panel__sub">Wybierz trasę z listy, aby wygenerować dla niej paragon.</p>
           </div>
           <span id="routes-count" class="pill-count">0 tras</span>
         </div>
 
-        <label class="check">
-          <input id="routes-problem-only" type="checkbox">
-          <span>Tylko opóźnione lub odwołane</span>
-        </label>
+        <div class="routes-toolbar">
+          <label class="filter-toggle" for="routes-problem-only">
+            <input id="routes-problem-only" class="filter-toggle__input" type="checkbox">
+            <span class="filter-toggle__track" aria-hidden="true"></span>
+            <span class="filter-toggle__label">Tylko opóźnione lub odwołane</span>
+          </label>
+        </div>
 
         <ul id="routes-list" class="routes-list" aria-live="polite"></ul>
       </section>
 
-      <section aria-labelledby="receipt-heading" class="panel">
+      <section aria-labelledby="receipt-heading" class="panel panel--featured">
         <div class="panel__head">
           <div>
+            <span class="panel__kicker">Generator grafiki PNG</span>
             <h2 id="receipt-heading">Paragon za opóźnienie</h2>
-            <p class="panel__sub">Wygeneruj i pobierz pamiątkowy obrazek PNG w przeglądarce.</p>
+            <p class="panel__sub">Utwórz i pobierz pamiątkowy paragon lokalnie w przeglądarce.</p>
           </div>
         </div>
 
@@ -167,19 +149,65 @@
         </div>
 
         <div class="receipt-actions">
-          <button id="download-receipt-btn" class="btn btn--primary" type="button">
+          <button id="download-receipt-btn" class="btn btn--primary btn--download" type="button">
             Pobierz paragon PNG
           </button>
-          <span id="receipt-status" class="muted" aria-live="polite"></span>
+          <span id="receipt-status" class="receipt-status muted" aria-live="polite"></span>
         </div>
       </section>
     </div>
+
+    <section aria-labelledby="trend-heading" class="panel section">
+      <div class="panel__head panel__head--wrap">
+        <div>
+          <h2 id="trend-heading">Trend z ostatnich dni</h2>
+          <p id="trend-sub" class="panel__sub">—</p>
+        </div>
+        <label class="field field--inline">
+          <span class="field__label">Wskaźnik</span>
+          <select id="trend-metric-select" class="field__control">
+            <option value="punctuality">Punktualność (%)</option>
+            <option value="mean">Średnie opóźnienie (min)</option>
+            <option value="max">Maks. opóźnienie (min)</option>
+          </select>
+        </label>
+      </div>
+      <div id="trend-chart" class="chart" aria-live="polite"></div>
+      <p id="trend-note" class="muted chart-note"></p>
+    </section>
+
+    <section aria-labelledby="method-heading" class="panel panel--method">
+      <div class="panel__head">
+        <div>
+          <h2 id="method-heading">Metodologia i ograniczenia danych</h2>
+          <p class="panel__sub">Próg punktualności, zasady liczenia unikalnych kursów oraz zakres pomiaru.</p>
+        </div>
+      </div>
+      <div class="method-layout">
+        <dl id="method-list" class="method-list"></dl>
+        <div class="method-notes-box">
+          <h3 class="method-notes-box__title">Zasady i ograniczenia</h3>
+          <ul id="method-notes" class="method-notes"></ul>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer class="page-footer">
-    <div class="container page-footer__inner">
-      <span>Statyczna strona (czysty HTML + CSS + JS) · źródło: <code>./stats.json</code> z lokalnej bazy SQLite</span>
-      <span id="schema-info" class="muted"></span>
+    <div class="container page-footer__stack">
+      <div class="disclaimer-box" role="note" aria-label="Zastrzeżenie prawne">
+        <p class="disclaimer-box__title">Zastrzeżenie</p>
+        <p class="disclaimer-box__text">
+          To prywatny, niezależny projekt edukacyjno-informacyjny. Strona nie jest w żaden sposób powiązana,
+          wspierana ani oficjalnie reprezentowana przez PKP Intercity S.A., PKP Polskie Linie Kolejowe S.A.
+          (PKP PLK) ani inne spółki z grupy PKP. Dane dotyczą wyłącznie wybranych, monitorowanych stacji,
+          a nie całej sieci kolejowej.
+        </p>
+      </div>
+      <div class="page-footer__meta">
+        <span>Statyczna strona (czysty HTML + CSS + JS) · źródło: <code>./stats.json</code> z lokalnej bazy SQLite</span>
+        <span id="schema-info" class="muted"></span>
+      </div>
     </div>
   </footer>
 </body>

@@ -18,6 +18,7 @@
 
   const $ = (id) => document.getElementById(id);
   const els = {
+    topBanner: $("top-banner"),
     modeBadge: $("mode-badge"),
     modeNote: $("mode-note"),
     updatedAt: $("updated-at"),
@@ -96,10 +97,9 @@
         day: "2-digit",
         hour: "2-digit",
         minute: "2-digit",
-        second: "2-digit",
         hour12: false,
       }).format(date);
-      return `${warsaw} (Europe/Warsaw) · ${date.toISOString().slice(11, 19)} UTC`;
+      return `${warsaw} (${date.toISOString().slice(11, 16)} UTC)`;
     } catch {
       return date.toISOString();
     }
@@ -166,6 +166,9 @@
     els.staleBanner.hidden = true;
     els.errorBanner.textContent = message;
     els.errorBanner.hidden = false;
+    if (els.topBanner) {
+      els.topBanner.dataset.mode = "error";
+    }
     els.modeBadge.className = "badge badge--error";
     els.modeBadge.textContent = "BŁĄD DANYCH";
     els.modeNote.textContent = "";
@@ -205,12 +208,16 @@
 
   function renderTopBar(doc) {
     const isDemo = doc.demo_mode === true;
+    if (els.topBanner) {
+      els.topBanner.dataset.mode = isDemo ? "demo" : "live";
+    }
     els.modeBadge.className = isDemo ? "badge badge--demo" : "badge badge--live";
     els.modeBadge.textContent = isDemo ? "TRYB DEMO" : "TRYB LIVE";
     els.modeNote.textContent = isDemo
-      ? "To dane demonstracyjne (nie z żywego API)."
-      : "Dane z lokalnej bazy zasilanej z API PKP PLK.";
+      ? "Dane demonstracyjne (nie z żywego API)."
+      : "Dane z lokalnej bazy (monitorowane stacje).";
     els.updatedAt.textContent = formatTimestamp(doc.generated_at_utc);
+    els.updatedAt.title = safeText(doc.generated_at_utc);
     els.operatingDate.textContent = safeText(doc.operating_date);
     els.schemaInfo.textContent = `schema v${safeText(doc.schema_version)}`;
   }
@@ -438,17 +445,25 @@
       const li = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "route-item" + (key === state.selectedRouteKey ? " route-item--selected" : "");
+      const isSelected = key === state.selectedRouteKey;
+      button.className = "route-item" + (isSelected ? " route-item--selected" : "");
+      button.setAttribute("aria-pressed", isSelected ? "true" : "false");
 
       const top = document.createElement("div");
       top.className = "route-item__top";
+      const idGroup = document.createElement("span");
+      idGroup.className = "route-item__id";
       const train = document.createElement("span");
       train.className = "route-item__train";
-      train.textContent = `${safeText(route.train_number)} (${safeText(route.route_key)})`;
+      train.textContent = safeText(route.train_number);
+      const code = document.createElement("span");
+      code.className = "route-item__code";
+      code.textContent = safeText(route.route_key);
+      idGroup.append(train, code);
       const tag = document.createElement("span");
       tag.className = `status-tag status-tag--${status.tone}`;
       tag.textContent = status.label;
-      top.append(train, tag);
+      top.append(idGroup, tag);
 
       const station = document.createElement("p");
       station.className = "route-item__station";
@@ -703,7 +718,7 @@
       320,
       832
     );
-    ctx.fillText("NIE STANOWI DOKUMENTU PRZEWOZOWEGO", 320, 854);
+    ctx.fillText("NIEOFICJALNY PROJEKT PRYWATNY · NIE DOKUMENT", 320, 854);
     ctx.textAlign = "left";
     els.downloadReceiptBtn.disabled = false;
   }

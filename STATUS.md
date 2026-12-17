@@ -60,9 +60,9 @@
 ### Warstwa WWW — Krok 1 (`site_dist/`)
 | Element | Status | Uwagi |
 |---|---|---|
-| `site_dist/index.html` | `DONE` | Krok 2: ścisłe `Content-Security-Policy`; baner `TRYB DEMO`/`TRYB LIVE` wyłącznie z pola `demo_mode`, 4 kafelki KPI, wykres trendu, panel metodologii, lista wszystkich tras, generator paragonu PNG |
-| `site_dist/styles.css` | `DONE` | Czysty CSS bez frameworków i zewnętrznych zależności (Krok 2: wykres, metodologia, filtr tras) |
-| `site_dist/app.js` | `DONE` | Krok 2: czysty JS; walidacja `schema_version`/`demo_mode` (brak zgadywania trybu), renderowanie wyłącznie przez `textContent` / `createElement` / `createElementNS` (zero `innerHTML`), wykres SVG z `history` (bez interpolacji dni bez zapisów), paragon `<canvas>` → PNG |
+| `site_dist/index.html` | `DONE` | Krok 3 + Rewizja UI: ścisłe `Content-Security-Policy`; czytelny pasek statusu (`TRYB DEMO`/`TRYB LIVE`, data aktualizacji, dzień operacyjny + dyskretne zastrzeżenie), 4 kafelki KPI, lista tras z przełącznikiem filtra i wyróżniony generator paragonu PNG, wykres trendu, sekcja metodologii przeniesiona na sam dół nad stopkę oraz wyraźny blok zastrzeżenia prawnego w stopce |
+| `site_dist/styles.css` | `DONE` | Czysty CSS bez frameworków i zewnętrznych zależności (Rewizja UI: poprawiona hierarchia wizualna, odstępy, przełącznik filtra tras, wyróżniony panel paragonu, 2-kolumnowa metodologia na dole, responsywność mobilna bez poziomego przepełnienia i wyłączony `sticky` górny pasek dla `<=600px`) |
+| `site_dist/app.js` | `DONE` | Czysty JS (Rewizja UI): walidacja `schema_version`/`demo_mode`, renderowanie wyłącznie przez `textContent` / `createElement` / `createElementNS` (zero `innerHTML`), zwięzły format daty w pasku statusu (`data-mode` na banerze), czytelniejszy podział numeru pociągu i kodu trasy (`aria-pressed`), wykres SVG z `history`, paragon `<canvas>` → PNG z adnotacją o prywatnym projekcie |
 | `site_dist/stats.json` | `DONE` | Krok 2: nowy format z `python -m plk_monitor.site_export --demo` (lokalny SQLite, `0` zapytań do API); zastępuje format `DailyStats` z Kroku 1 |
 
 ### Warstwa WWW — Krok 2 (eksporter SQLite → JSON)
@@ -89,8 +89,9 @@
 | `ruff check .` (`G11`) | `PASS` | `All checks passed!` (exit `0`, po Kroku 3 WWW) |
 | `ruff format --check .` (`G11`) | `PASS` | `35 files already formatted` (exit `0`) |
 | `mypy src/` (`G11`) | `PASS` | `Success: no issues found in 18 source files` (exit `0`) |
-| `pytest -v` (pełna macierz) | `PASS` | `157 passed, 1 warning in 13.89s` (`139` dotychczasowe + `18` nowych `test_site_publish.py`; `StarletteDeprecationWarning` w `fastapi/testclient.py`) |
+| `pytest -v` (pełna macierz) | `PASS` | `157 passed, 1 warning in 13.55s` (po rewizji UI `site_dist/`; `StarletteDeprecationWarning` w `fastapi/testclient.py`) |
 | `python -m plk_monitor.site_publish --dry-run` | `PASS` | `Dry-run OK (not pushed): app.js, index.html, stats.json, styles.css -> origin/gh-pages (operating_date=2026-12-17)` |
+| Weryfikacja w przeglądarce (Rewizja UI `site_dist/`, desktop `1280x900` + mobile `375x812`) | `PASS` | `0` błędów konsoli i sieci (`4/4` HTTP `200`); `0` poziomego przepełnienia w obu widokach; pasek statusu z `TRYB DEMO`, datą aktualizacji i dyskretnym zastrzeżeniem; filtr „Tylko opóźnione lub odwołane” (`3/3` ↔ `2/3`), wybór trasy aktualizuje podświetlenie i `<canvas>` paragonu; metodologia na samym spodzie `<main>` nad `<footer>`, wyraźny blok `ZASTRZEŻENIE` w stopce; po inspekcji mobilnej wyłączono `sticky` dla `.top-banner` przy `<=600px`; skan `site_dist/index.html` i `site_dist/app.js` potwierdził `0` użyć `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`/`eval` |
 | Weryfikacja w przeglądarce (Krok 2 fix + Krok 3 pasek `>30h`) | `PASS` | `POZ-WRO-TLK53102` wyświetla `ODWOŁANY` i `"Brak kursów nieodwołanych (brak opóźnienia do policzenia)"`; `#stale-banner` ukryty przy świeżym `stats.json` i widoczny z komunikatem `"Uwaga: dane są nieaktualne ... (ponad 30 godz., ...)"` dla daty starszej niż 30h; `0` błędów konsoli i sieci |
 | GitHub Actions CI (`.github/workflows/ci.yml`) | `PASS (CI)` | Zielone po poprawkach `.gitleaks.toml` i `.github/workflows/ci.yml` (`lint-type-test`, `secret-scan`, `docker-build-check`) |
 | `G1` (`gitleaks`) | `PASS (CI) / BRAK BINARKI LOKALNIE` | Zielone w CI (`gitleaks/gitleaks-action@v2` po poprawkach `.gitleaks.toml`); lokalnie brak CLI `gitleaks` |
