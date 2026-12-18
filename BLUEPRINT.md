@@ -640,22 +640,22 @@ tracked_routes:
 
 Running `python -m plk_monitor --demo --once --generate-daily-report` (or `docker compose --profile demo up --build`) activates `MockPlkApiClient` while executing the **real** `DualWindowBudgeter`, `AdaptiveScheduler`, `InMemoryTTLCache`, SQLite repository, `AlertEngine`, FastAPI endpoints, and `DailyReportGenerator` without any API key.
 
-### 5.3 15-Module Offline Test Matrix (`pytest` + `respx`, 174 Tests)
+### 5.3 15-Module Offline Test Matrix (`pytest` + `respx`, 179 Tests)
 
 1. `tests/unit/test_rate_limiter.py` (`5` tests) — `90/h` & `900/day` enforcement, retry reserve isolation, pre-send counting, restart persistence.
 2. `tests/unit/test_scheduler.py` (`4` tests) — `90s` peak (`06:00–21:59`) / `300s` idle (`22:00–05:59`), `Europe/Warsaw` DST, `736` base ticks, Two-Call <-> Single-Call switch & dynamic pacing.
 3. `tests/unit/test_http_retry.py` (`7` tests) — `MAX_RETRIES=2`, clamped `Retry-After` (`1..900s`), RFC 7231 HTTP-date & malformed header fallback, `5xx` full-jitter backoff, `410 Gone` resync, fail-fast `401/403`.
 4. `tests/unit/test_cache_stale.py` (`3` tests) — `CACHE_TTL_SECONDS=60` freshness, `stale-if-error` preserving `last_updated`, cold-start unavailable state.
-5. `tests/unit/test_alert_dedup.py` (`5` tests) — `delay >= 15` & cancellation triggers, `ALERT_COOLDOWN_MINUTES=60` persisted across restarts.
-6. `tests/unit/test_security_redaction.py` (`2` tests) — `RedactingFilter` on `X-API-Key`, `Authorization`, `Ocp-Apim-Subscription-Key`, `Cookie`, `?api_key=`; TLS `>= 1.2` & zero `verify=False` AST check.
+5. `tests/unit/test_alert_dedup.py` (`6` tests) — `delay >= 15` & cancellation triggers, `ALERT_COOLDOWN_MINUTES=60` persisted per course across restarts.
+6. `tests/unit/test_security_redaction.py` (`3` tests) — `RedactingFilter` on `X-API-Key`, `Authorization`, `Ocp-Apim-Subscription-Key`, `Cookie`, `?api_key=`, exception & CRLF sanitization; TLS `>= 1.2` & zero `verify=False` AST check.
 7. `tests/unit/test_config_validation.py` (`14` tests) — CLI > Env > YAML > Defaults precedence, `DEMO_MODE=false` + blank/placeholder key exit `2`, regex/bounds errors, separate demo/live DB defaults.
-8. `tests/unit/test_ssrf_guard.py` (`64` tests) — Rejects `http://`, embedded credentials, `127.0.0.1`, `10.0.0.0/8`, `169.254.169.254`, `::1`, `::ffff:127.0.0.1`, non-global IPs, and redirects; verifies IP pinning + `sni_hostname`.
-9. `tests/unit/test_api_contract.py` (`5` tests) — `DataVersionResponse` (`.NET` 7-digit fractional timestamp, bare string, `X-Data-Version` header), nested & shortened `/operations` DTOs, `/schedules`, `OperationStatisticsDto`, `MockPlkApiClient`.
-10. `tests/unit/test_daily_report.py` (`4` tests) — Punctuality math, `23:15 Europe/Warsaw` due check, `stats.json`-only output.
-11. `tests/unit/test_site_export.py` (`17` tests) — Unique-course deduplication, `5m` threshold, cancelled/early handling, empty DB (`null`), `14`-day history window, read-only SQLite + zero-network socket guard, `network_stats`, CLI `--demo`.
-12. `tests/unit/test_site_publish.py` (`18` tests) — Strict 4-file allowlist, blocks `.env`/`*.db`/`config.yaml`/logs/subdirs/symlinks/empty files/invalid JSON, blocks `main`/`master`, `--dry-run`.
-13. `tests/integration/test_poller_e2e.py` (`4` tests) — Full poller + budgeter + SQLite + cache under `429` burst, `5xx` fallback, `91st`/`901st` quota exhaustion (0 HTTP calls), multi-train course persistence, and restart recovery.
-14. `tests/integration/test_api_status_health.py` (`6` tests) — `/status` fresh vs `stale-if-error` vs cold-start `503`, query param validation (`422` on trailing `\n`, `200` empty list on unknown valid `route_id`), safe `500` JSON, `/health` DB failure `503`.
+8. `tests/unit/test_ssrf_guard.py` (`66` tests) — Rejects `http://`, embedded credentials, `127.0.0.1`, `10.0.0.0/8`, `169.254.169.254`, `::1`, `::ffff:127.0.0.1`, non-global IPs, `\`, non-`443` ports, and redirects; verifies IP pinning + `sni_hostname`.
+9. `tests/unit/test_api_contract.py` (`8` tests) — `DataVersionResponse` (`.NET` 7-digit fractional timestamp, bare string, `X-Data-Version` header), nested & shortened `/operations` DTOs, `/schedules` (`origin_station`/`destination_station`), `OperationStatisticsDto`, `MockPlkApiClient`.
+10. `tests/unit/test_daily_report.py` (`5` tests) — Punctuality math (unique-course dedup, excluding `Scheduled`), `23:15 Europe/Warsaw` due check + `00:00–02:00` catch-up, `stats.json`-only output.
+11. `tests/unit/test_site_export.py` (`24` tests) — Unique-course & revision deduplication, stripping synthetic timestamps on terminal stops, `schedule_metadata` enrichment + route endpoints, `5m` threshold, cancelled/early handling, empty DB (`null`), `14`-day history window, read-only SQLite + zero-network socket guard, `network_stats`, CLI `--demo`.
+12. `tests/unit/test_site_publish.py` (`20` tests) — Strict 4-file allowlist, top-level JSON key validation, blocks `.env`/`*.db`/`config.yaml`/logs/subdirs/symlinks/empty files/invalid JSON, blocks `main`/`master` and `-`-prefixed URLs, `--dry-run`.
+13. `tests/integration/test_poller_e2e.py` (`5` tests) — Full poller + budgeter + SQLite + cache under `429` burst, `5xx` fallback, `91st`/`901st` quota exhaustion (0 HTTP calls), incomplete pagination cursor safety, `prune_old_records`, multi-train course persistence, and restart recovery.
+14. `tests/integration/test_api_status_health.py` (`6` tests) — `/status` fresh vs `stale-if-error` vs cold-start `503`, query param validation (`422` on trailing `\n`, `200` empty list on unknown valid `route_id`), security headers, safe `500` JSON, `/health` DB failure `503`.
 15. `tests/integration/test_demo_cli.py` (`3` tests) — `--demo --once --generate-daily-report` end-to-end DB + `stats.json` (verifying no `tweet.txt`/`summary_card.png`), `--check-config` exit `2`, ASGI lifespan startup.
 
 ### 5.4 Verification Gates (`G1`–`G11`)
@@ -685,4 +685,4 @@ Running `python -m plk_monitor --demo --once --generate-daily-report` (or `docke
    - Runs `python -m plk_monitor --once` on `schedule` (`*/30 * * * *`) or `workflow_dispatch`, using `secrets.PLK_API_KEY` and persisting `data/monitor_live.db` via `actions/cache` (with `PRAGMA wal_checkpoint(TRUNCATE)`).
    - Once per day after `23:15 Europe/Warsaw` (or immediately when `force_publish=true`), runs `python -m plk_monitor.site_export` (`0` API calls) and `python -m plk_monitor.site_publish` to update the 4 static files on `gh-pages`, recording `last_site_publish_date` in `poller_state`.
 3. **CI Quality & Security Pipeline (`.github/workflows/ci.yml`)**:
-   - On pushes and pull requests to `main`, runs `ruff check .`, `ruff format --check .`, `mypy src/`, `pytest -v` (`161` tests), `gitleaks/gitleaks-action@v2`, and `docker build -t plk-monitor:ci .`.
+   - On pushes and pull requests to `main`, runs `ruff check .`, `ruff format --check .`, `mypy src/`, `pytest -v` (`179` tests), `gitleaks/gitleaks-action@v2`, and `docker build -t plk-monitor:ci .`.

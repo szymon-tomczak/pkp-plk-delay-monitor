@@ -26,7 +26,7 @@
 | `src/plk_monitor/ssrf.py` | `DONE` | Guard SSRF + IP pinning + SNI + blokada `\` i opcjonalna allowlista portów |
 | `src/plk_monitor/web.py` | `DONE` | FastAPI `/status` i `/health` (cache/DB only, spójne pola `train_name`/`carrier_code`, nagłówki bezpieczeństwa HTTP `nosniff`/`DENY`/`no-referrer`/`no-store`, bezpieczny handler `500`) |
 | `src/plk_monitor/daily_stats.py` | `DONE` | Agregacja unikalnych kursów (spójna z `site_export`: bez `Scheduled` w punktualności, obcięcie ujemnych opóźnień, bez `Cancelled` w `max_delay`), `23:15 Europe/Warsaw` + catch-up `00:00–02:00` |
-| `src/plk_monitor/site_export.py` | `DONE` | Eksporter SQLite (`mode=ro`, `PRAGMA query_only`, allowlista tabel, `NamedTemporaryFile`, `0` API calls) → `site_dist/stats.json` (unikalny kurs na dobę + deduplikacja rewizji kursu o tej samej planowej godzinie, recency dla `planned_*`, relacje `origin_station`/`destination_station`, `active_arrivals_count`, pełna lista `trains[]`, historia `7–14` dni) |
+| `src/plk_monitor/site_export.py` | `DONE` | Eksporter SQLite (`mode=ro`, `PRAGMA query_only`, allowlista tabel, `NamedTemporaryFile`, `0` API calls) → `site_dist/stats.json` (unikalny kurs na dobę + deduplikacja rewizji kursu, usuwanie syntetycznych czasów `planned_*`/`actual_*` na stacjach początkowych i końcowych, recency dla `planned_*`, relacje `origin_station`/`destination_station`, `active_arrivals_count`, pełna lista `trains[]`, historia `7–14` dni) |
 | `src/plk_monitor/site_publish.py` | `DONE` | Bezpieczna publikacja dokładnie 4 plików z `site_dist/` na `gh-pages` (walidacja top-level kluczy `stats.json`, blokada `-` w `remote_url`, redakcja błędów `git`, `--dry-run`) |
 
 ### Testy (`tests/`, 15 modułów testowych + `conftest.py`, 179 testów)
@@ -43,7 +43,7 @@
 | `tests/unit/test_ssrf_guard.py` | `DONE` | `66` testów PASS (w tym blokada `\` i portów innych niż `443`) |
 | `tests/unit/test_api_contract.py` | `DONE` | `8` testów PASS (w tym `_safe_bool`, przesuwanie godzin w `MockPlkApiClient` i `origin_station`/`destination_station` w `/schedules`) |
 | `tests/unit/test_daily_report.py` | `DONE` | `5` testów PASS (deduplikacja kursów, wykluczenie `Scheduled`, catch-up `00:00–02:00`) |
-| `tests/unit/test_site_export.py` | `DONE` | `21` testów PASS (deduplikacja kursów i rewizji, brak fałszywych odjazdów/przyjazdów na stacjach końcowych/początkowych, wzbogacanie ze `schedule_metadata` + relacje, próg `5` min, brak sieci, `mode=ro`, `network_stats`, CLI `--demo`) |
+| `tests/unit/test_site_export.py` | `DONE` | `24` testów PASS (deduplikacja kursów i rewizji, usuwanie i brak fałszywych odjazdów/przyjazdów na stacjach końcowych/początkowych, wzbogacanie ze `schedule_metadata` + relacje, próg `5` min, brak sieci, `mode=ro`, `network_stats`, CLI `--demo`) |
 | `tests/unit/test_site_publish.py` | `DONE` | `20` testów PASS (w tym allowlista top-level kluczy `stats.json` i blokada `-` w URL) |
 | `tests/integration/test_api_status_health.py` | `DONE` | `6` testów PASS (w tym nagłówki bezpieczeństwa HTTP) |
 | `tests/integration/test_poller_e2e.py` | `DONE` | `5` testów PASS (w tym niepełna paginacja bez awansu kursora i `prune_old_records`) |
@@ -59,7 +59,7 @@
 | `.github/workflows/ci.yml` | `DONE` | `lint-type-test` (`ruff`, `mypy`, `pytest`), `secret-scan` (`gitleaks`), `docker-build-check` |
 | `.github/workflows/live_monitor.yml` | `DONE` | Automatyzacja LIVE: `cron: "*/30 * * * *"` + `workflow_dispatch`, efemeryczny `GIT_CONFIG_VALUE_0` (bez zapisu `GITHUB_TOKEN` do `~/.gitconfig`), retencja 30d + `PRAGMA integrity_check` przed zapisem `actions/cache`, publikacja `gh-pages` po `23:15 Europe/Warsaw` |
 | `Dockerfile`, `.dockerignore`, `docker-compose.yml` | `DONE` | Multi-stage `python:3.12-slim`, non-root `UID 10001`, `read_only: true`, `cap_drop: ALL`, port bindowany na `127.0.0.1:8000`, `tmpfs /tmp`, wolumeny `plk_data`/`plk_output`, profile `demo` i `live` |
-| `site_dist/index.html`, `styles.css`, `app.js`, `stats.json` | `DONE` | Statyczna ciemna tablica dworcowa (ścisłe CSP + `no-referrer`, zero `innerHTML`/`eval`): klikalna mapa SVG + `ZKA Krosno → Zagórz`, kafelki KPI, sekcja `network_stats`, karty stacji ze skrótami `Przyjazdy`/`Odjazdy` (`Przyjazdy` po lewej, `Odjazdy` po prawej), dedykowany widok stacji (`?station=...&tab=...`) z relacją `skąd → dokąd`, duży dwudzielny przełącznik `Przyjazdy / Odjazdy`, okno **najbliższej godziny** z fallbackiem do **najbliższych 5 kursów do końca bieżącej doby** (bez przechodzenia na następną dobę), ładowanie po `5` pozycji, auto-odświeżanie co `30 s`, wykres trendu 14d z tooltipami i całkowitymi podziałkami osi Y, linki w stopce |
+| `site_dist/index.html`, `styles.css`, `app.js`, `stats.json` | `DONE` | Statyczna ciemna tablica dworcowa (ścisłe CSP + `no-referrer`, zero `innerHTML`/`eval`, cache-busting `?v=20261218-2`): klikalna mapa SVG + `ZKA Krosno → Zagórz`, kafelki KPI, sekcja `network_stats`, karty stacji ze skrótami `Przyjazdy`/`Odjazdy` (`Przyjazdy` po lewej, `Odjazdy` po prawej), dedykowany widok stacji (`?station=...&tab=...`) z relacją `skąd → dokąd`, wykluczaniem syntetycznych odjazdów/przyjazdów na stacjach końcowych/początkowych, duży dwudzielny przełącznik `Przyjazdy / Odjazdy`, okno **najbliższej godziny** z fallbackiem do **najbliższych 5 kursów do końca bieżącej doby** (bez przechodzenia na następną dobę), ładowanie po `5` pozycji, auto-odświeżanie co `30 s`, wykres trendu 14d z tooltipami i całkowitymi podziałkami osi Y, linki w stopce |
 
 ---
 
@@ -72,7 +72,7 @@
 | `mypy src/` (`G11`) | `PASS` | `Success: no issues found in 18 source files` (exit `0`) |
 | `pytest -v` (pełna macierz) | `PASS` | `179 passed, 1 warning` (`StarletteDeprecationWarning` w `fastapi/testclient.py`) |
 | `python -m plk_monitor.site_publish --dry-run` | `PASS` | `Dry-run OK (not pushed): app.js, index.html, stats.json, styles.css -> origin/gh-pages` |
-| Weryfikacja w przeglądarce (`site_dist/`, desktop `1280x900` + mobile `375x812`) | `PASS` | `0` błędów konsoli i sieci (`4/4` HTTP `200`), `0` poziomego przepełnienia; działające filtrowanie mapką SVG, filtr problemów, odznaki przewoźników, katalog `28` składów Tarnów z SVG (`IC Wetlina`, `IC Bieszczady`, `IC Malinowski`, `EIP Pendolino`), jawny brak składu dla nieznanych pociągów, baner `>30h`, `0` użyć `innerHTML`/`eval` |
+| Weryfikacja w przeglądarce (`site_dist/`, desktop `1280x900` + mobile `375x812`) | `PASS` | `0` błędów konsoli i sieci (`4/4` HTTP `200`), `0` poziomego przepełnienia; działające filtrowanie mapką SVG, filtr problemów, odznaki przewoźników, widok tablic przyjazdów/odjazdów stacyjnych (wcześniejszy katalog składów Tarnów z `fede59e`/`901495f` został zastąpiony i usunięty w `2f53bef`), baner `>30h`, `0` użyć `innerHTML`/`eval` |
 | GitHub Actions CI (`.github/workflows/ci.yml`) | `PASS (CI)` | Zielone (`lint-type-test`, `secret-scan`, `docker-build-check`) |
 | `G1` (`gitleaks`) | `PASS (CI) / BRAK BINARKI LOKALNIE` | Zielone w CI (`gitleaks/gitleaks-action@v2`); lokalnie brak CLI `gitleaks` |
 | `G2` (`git check-ignore`) | `PASS` | `.env`, `data/*.db`, `output/` ignorowane przez `.gitignore`; `.env.example` ma puste `PLK_API_KEY=` |
