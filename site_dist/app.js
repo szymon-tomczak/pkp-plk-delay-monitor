@@ -1271,7 +1271,7 @@
         ? "Najbliższe dziś"
         : "Najbliższa godzina";
       windowStat.textContent =
-        `${windowPrefix}: ${upcomingDeps.length} odj. · ${upcomingArrs.length} przyj.`;
+        `${windowPrefix}: ${upcomingArrs.length} przyj. · ${upcomingDeps.length} odj.`;
       statsRow.appendChild(windowStat);
 
       trigger.append(top, statsRow);
@@ -1298,7 +1298,7 @@
         openStationView(routeKey, "arrivals");
       });
 
-      quickActions.append(depBtn, arrBtn);
+      quickActions.append(arrBtn, depBtn);
       card.append(trigger, quickActions);
       frag.appendChild(card);
     }

@@ -162,7 +162,7 @@
           <span class="panel-kicker">TABLICE STACYJNE · NAJBLIŻSZA GODZINA</span>
           <h2 id="board-heading">Monitorowane stacje</h2>
           <p class="board-panel__sub">
-            Wybierz stację poniżej, aby przejść do jej dedykowanej tablicy odjazdów i przyjazdów na najbliższą godzinę.
+            Wybierz stację poniżej, aby przejść do jej dedykowanej tablicy przyjazdów i odjazdów (najbliższa godzina lub pozostałe do końca dnia).
           </p>
         </div>
       </div>
@@ -231,19 +231,7 @@
         </div>
       </div>
 
-      <div class="board-tabs board-tabs--hero" role="tablist" aria-label="Wybierz tablicę: odjazdy lub przyjazdy">
-        <button
-          id="tab-departures"
-          class="board-tab board-tab--departures board-tab--active"
-          type="button"
-          role="tab"
-          aria-selected="true"
-          aria-controls="routes-list"
-          data-tab="departures"
-        >
-          <span class="board-tab__label">↗ Odjazdy</span>
-          <span id="tab-departures-count" class="board-tab__count">0</span>
-        </button>
+      <div class="board-tabs board-tabs--hero" role="tablist" aria-label="Wybierz tablicę: przyjazdy lub odjazdy">
         <button
           id="tab-arrivals"
           class="board-tab board-tab--arrivals"
@@ -255,6 +243,18 @@
         >
           <span class="board-tab__label">↙ Przyjazdy</span>
           <span id="tab-arrivals-count" class="board-tab__count">0</span>
+        </button>
+        <button
+          id="tab-departures"
+          class="board-tab board-tab--departures board-tab--active"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="routes-list"
+          data-tab="departures"
+        >
+          <span class="board-tab__label">↗ Odjazdy</span>
+          <span id="tab-departures-count" class="board-tab__count">0</span>
         </button>
       </div>
 
