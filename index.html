@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';"
+  >
+  <title>Tablica opóźnień kolejowych — niezależny monitor</title>
+  <link rel="stylesheet" href="./styles.css?v=20261218-2">
+  <script src="./app.js?v=20261218-2" defer></script>
+</head>
+<body>
+  <div id="top-banner" class="status-strip" data-mode="demo" role="region" aria-label="Status danych monitora">
+    <div class="container status-strip__inner">
+      <div class="status-strip__left">
+        <span id="mode-badge" class="led-badge led-badge--demo">ŁADOWANIE…</span>
+        <span id="mode-note" class="status-strip__note">Oczekiwanie na plik stats.json…</span>
+      </div>
+      <div class="status-strip__right">
+        <span class="meta-cell">
+          <span class="meta-cell__label">DZIEŃ OPERACYJNY</span>
+          <strong id="operating-date" class="meta-cell__value">—</strong>
+        </span>
+        <span class="meta-cell">
+          <span class="meta-cell__label">AKTUALIZACJA</span>
+          <strong id="updated-at" class="meta-cell__value">—</strong>
+        </span>
+        <button id="reload-btn" class="btn btn--board" type="button">
+          Odśwież
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="overview-view">
+  <header class="board-hero">
+    <div class="container board-hero__grid">
+      <div class="board-hero__info">
+        <p class="board-kicker">TABLICA MONITORA KOLEJOWEGO · PUBLIKACJA DZIENNA</p>
+        <h1 class="board-title">Monitor opóźnień kolejowych</h1>
+
+        <div class="scope-box" aria-label="Monitorowany rejon">
+          <div class="scope-box__row">
+            <span class="scope-box__label">MONITOROWANY REJON</span>
+            <p id="monitored-scope" class="scope-box__text">
+              Małopolska, Podkarpacie (w tym kierunek Kraków–Krosno z odcinkiem ZKA do Zagórza) oraz węzeł Warszawa Zachodnia.
+            </p>
+          </div>
+          <div class="scope-box__tags">
+            <span class="corridor-tag">Kraków – Tarnów – Jasło – Krosno</span>
+            <span class="corridor-tag corridor-tag--zka">ZKA: Krosno → Zagórz</span>
+            <span class="corridor-tag">Rzeszów Główny</span>
+            <span class="corridor-tag">Warszawa Zachodnia</span>
+          </div>
+        </div>
+      </div>
+
+      <aside class="corner-map-card" aria-labelledby="map-heading">
+        <div class="corner-map-card__head">
+          <div>
+            <span class="corner-map-card__kicker">SCHEMAT SIECI</span>
+            <h2 id="map-heading" class="corner-map-card__title">Średnie opóźnienie odjazdów</h2>
+          </div>
+        </div>
+        <div id="network-map" class="corner-map-card__canvas" aria-live="polite"></div>
+        <div class="corner-map-card__legend" aria-label="Legenda mapy">
+          <span class="map-legend-item"><span class="map-dot map-dot--good"></span>Śr. ≤5 min</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--warn"></span>Śr. 5–15 min</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--bad"></span>Śr. ≥15 min</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--muted"></span>Brak odjazdów</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--zka"></span>Odcinek ZKA</span>
+        </div>
+        <p id="map-caption" class="corner-map-card__caption">
+          Kolor węzła oznacza średnie opóźnienie aktualnych i przyszłych odjazdów z danej stacji.
+        </p>
+      </aside>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <div id="stale-banner" class="alert alert--warn" role="status" aria-live="polite" hidden></div>
+    <div id="error-banner" class="alert alert--error" role="alert" hidden></div>
+
+    <section aria-labelledby="kpi-heading" class="section">
+      <div class="section__head">
+        <div class="section__title-wrap">
+          <span class="section__index">01</span>
+          <h2 id="kpi-heading">Podsumowanie dnia — monitorowane stacje</h2>
+        </div>
+        <span id="kpi-breakdown" class="breakdown-pill">Oczekiwanie na dane…</span>
+      </div>
+
+      <div class="kpi-grid">
+        <article class="kpi-card">
+          <p class="kpi-card__label">Punktualność</p>
+          <p id="kpi-punctuality" class="kpi-card__value">—</p>
+          <p id="kpi-punctuality-sub" class="kpi-card__sub">—</p>
+        </article>
+
+        <article class="kpi-card">
+          <p class="kpi-card__label">Średnie opóźnienie</p>
+          <p id="kpi-mean-delay" class="kpi-card__value">—</p>
+          <p id="kpi-mean-delay-sub" class="kpi-card__sub">—</p>
+        </article>
+
+        <article class="kpi-card">
+          <p class="kpi-card__label">Maks. opóźnienie</p>
+          <p id="kpi-max-delay" class="kpi-card__value">—</p>
+          <p id="kpi-max-delay-sub" class="kpi-card__sub">—</p>
+        </article>
+
+        <article class="kpi-card">
+          <p class="kpi-card__label">Obserwowane kursy</p>
+          <p id="kpi-runs-cancelled" class="kpi-card__value">—</p>
+          <p id="kpi-runs-cancelled-sub" class="kpi-card__sub">—</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="network-stats-section" aria-labelledby="network-heading" class="board-panel board-panel--network section" hidden>
+      <div class="board-panel__head">
+        <div>
+          <span class="panel-kicker">STATYSTYKA OGÓLNOPOLSKA · /API/V1/OPERATIONS/STATISTICS</span>
+          <h2 id="network-heading">Statystyka krajowa — cała sieć PKP PLK</h2>
+          <p id="network-stats-sub" class="board-panel__sub">
+            Zbiorcze liczniki dzienne dla całej sieci kolejowej w Polsce (niezależnie od monitorowanych stacji).
+          </p>
+        </div>
+        <span id="network-stats-date" class="board-tag">—</span>
+      </div>
+
+      <div class="network-grid">
+        <article class="network-stat">
+          <p class="network-stat__label">Wszystkie pociągi</p>
+          <p id="net-total" class="network-stat__value">—</p>
+        </article>
+        <article class="network-stat">
+          <p class="network-stat__label">W trasie</p>
+          <p id="net-in-progress" class="network-stat__value tone-warn">—</p>
+        </article>
+        <article class="network-stat">
+          <p class="network-stat__label">Zakończone</p>
+          <p id="net-completed" class="network-stat__value tone-good">—</p>
+        </article>
+        <article class="network-stat">
+          <p class="network-stat__label">Planowane</p>
+          <p id="net-not-started" class="network-stat__value">—</p>
+        </article>
+        <article class="network-stat">
+          <p class="network-stat__label">Odwołane (w tym częśc.)</p>
+          <p id="net-cancelled" class="network-stat__value tone-bad">—</p>
+        </article>
+      </div>
+    </section>
+
+    <section aria-labelledby="board-heading" class="board-panel board-panel--departures section">
+      <div class="board-panel__head">
+        <div>
+          <span class="panel-kicker">TABLICE STACYJNE · NAJBLIŻSZA GODZINA</span>
+          <h2 id="board-heading">Monitorowane stacje</h2>
+          <p class="board-panel__sub">
+            Wybierz stację poniżej, aby przejść do jej dedykowanej tablicy przyjazdów i odjazdów (najbliższa godzina lub pozostałe do końca dnia).
+          </p>
+        </div>
+      </div>
+
+      <div id="stations-grid" class="stations-grid" role="group" aria-label="Wybierz monitorowaną stację"></div>
+    </section>
+
+    <section aria-labelledby="trend-heading" class="board-panel section">
+      <div class="board-panel__head">
+        <div>
+          <span class="panel-kicker">HISTORIA POMIARÓW</span>
+          <h2 id="trend-heading">Trend z ostatnich dni</h2>
+          <p id="trend-sub" class="board-panel__sub">—</p>
+        </div>
+        <label class="inline-select" for="trend-metric-select">
+          <span class="inline-select__label">Wskaźnik</span>
+          <select id="trend-metric-select" class="board-control" aria-label="Wskaźnik wykresu trendu">
+            <option value="punctuality">Punktualność (%)</option>
+            <option value="mean">Średnie opóźnienie (min)</option>
+            <option value="max">Maks. opóźnienie (min)</option>
+          </select>
+        </label>
+      </div>
+      <div id="trend-chart" class="chart" aria-live="polite"></div>
+      <p id="trend-note" class="chart-note"></p>
+    </section>
+
+    <section id="metodologia" aria-labelledby="method-heading" class="board-panel board-panel--method">
+      <div class="board-panel__head">
+        <div>
+          <span class="panel-kicker">METODOLOGIA POMIARU</span>
+          <h2 id="method-heading">Metodologia i ograniczenia danych</h2>
+          <p class="board-panel__sub">
+            Próg punktualności, zasady liczenia unikalnych kursów oraz zakres zbieranych danych.
+          </p>
+        </div>
+      </div>
+      <div class="method-layout">
+        <dl id="method-list" class="method-list"></dl>
+        <div class="method-notes-box">
+          <h3 class="method-notes-box__title">Zasady i ograniczenia</h3>
+          <ul id="method-notes" class="method-notes"></ul>
+        </div>
+      </div>
+    </section>
+  </main>
+  </div>
+
+  <section id="station-view" class="container station-view" aria-labelledby="selected-station-name" hidden>
+    <div id="station-stale-banner" class="alert alert--warn" role="status" aria-live="polite" hidden></div>
+    <div id="station-error-banner" class="alert alert--error" role="alert" hidden></div>
+
+    <div class="station-view__nav">
+      <button id="station-back-btn" class="btn btn--board" type="button">
+        ← Wszystkie stacje
+      </button>
+      <span id="station-window-pill" class="board-tag board-tag--accent">Najbliższa godzina</span>
+    </div>
+
+    <div id="station-board-panel" class="board-panel board-panel--station-page" data-tab="departures">
+      <div class="station-board__head station-board__head--page">
+        <div>
+          <span class="panel-kicker">TABLICA STACYJNA · NAJBLIŻSZA GODZINA</span>
+          <h1 id="selected-station-name" class="station-view__title">—</h1>
+          <p id="selected-station-meta" class="station-board__meta">—</p>
+        </div>
+      </div>
+
+      <div class="board-tabs board-tabs--hero" role="tablist" aria-label="Wybierz tablicę: przyjazdy lub odjazdy">
+        <button
+          id="tab-arrivals"
+          class="board-tab board-tab--arrivals"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="routes-list"
+          data-tab="arrivals"
+        >
+          <span class="board-tab__label">↙ Przyjazdy</span>
+          <span id="tab-arrivals-count" class="board-tab__count">0</span>
+        </button>
+        <button
+          id="tab-departures"
+          class="board-tab board-tab--departures board-tab--active"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="routes-list"
+          data-tab="departures"
+        >
+          <span class="board-tab__label">↗ Odjazdy</span>
+          <span id="tab-departures-count" class="board-tab__count">0</span>
+        </button>
+      </div>
+
+      <div class="board-toolbar">
+        <div class="board-toolbar__filters">
+          <label class="filter-toggle" for="routes-problem-only">
+            <input id="routes-problem-only" class="filter-toggle__input" type="checkbox">
+            <span class="filter-toggle__box" aria-hidden="true"></span>
+            <span class="filter-toggle__label">Tylko opóźnione lub odwołane</span>
+          </label>
+
+          <label class="toolbar-field toolbar-field--search" for="train-search-input">
+            <span class="sr-only">Szukaj pociągu po numerze lub nazwie</span>
+            <input
+              id="train-search-input"
+              class="board-control"
+              type="search"
+              placeholder="Szukaj: nr pociągu lub nazwa…"
+              autocomplete="off"
+            >
+          </label>
+
+          <span id="routes-count" class="board-tag">0 połączeń</span>
+        </div>
+      </div>
+
+      <div class="board-table-head">
+        <button type="button" class="sort-btn sort-btn--active" data-sort="time" data-label="Godzina" aria-pressed="true">
+          <span id="time-col-label">GODZINA ODJAZDU</span><span class="sort-btn__dir" aria-hidden="true">▲</span>
+        </button>
+        <button type="button" class="sort-btn" data-sort="train" data-label="Pociąg lub nazwa" aria-pressed="false">
+          <span>POCIĄG / NAZWA</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
+        </button>
+        <button type="button" class="sort-btn" data-sort="status" data-label="Status i opóźnienie" aria-pressed="false">
+          <span>STATUS I OPÓŹNIENIE</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
+        </button>
+      </div>
+
+      <ul id="routes-list" class="board-list" aria-live="polite"></ul>
+
+      <div id="board-pagination" class="board-pagination" hidden>
+        <button id="load-more-btn" class="btn btn--board btn--load-more" type="button">
+          Pokaż kolejne 5 odjazdów
+        </button>
+        <div class="board-pagination__secondary">
+          <button id="show-all-btn" class="btn btn--ghost btn--sm" type="button" hidden>
+            Pokaż wszystkie
+          </button>
+          <button id="collapse-list-btn" class="btn btn--ghost btn--sm" type="button" hidden>
+            Zwiń do pierwszych 5
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="page-footer">
+    <div class="container page-footer__stack">
+      <div class="disclaimer-box" role="note" aria-label="Zastrzeżenie prawne">
+        <p class="disclaimer-box__title">ZASTRZEŻENIE — PROJEKT NIEZALEŻNY</p>
+        <p class="disclaimer-box__text">
+          To prywatny, niezależny projekt edukacyjno-informacyjny niezwiązany z PKP Intercity S.A.,
+          PKP Polskie Linie Kolejowe S.A. (PKP PLK) ani żadną spółką z grupy PKP. Strona nie jest
+          oficjalnym systemem informacji pasażerskiej. Szczegółowe dane opóźnień obejmują monitorowane
+          stacje (Małopolska, Podkarpacie — w tym kierunek Kraków–Krosno z odcinkiem ZKA do Zagórza —
+          oraz Warszawa Zachodnia), a sekcja krajowa prezentuje zbiorcze liczniki dla całej sieci.
+        </p>
+      </div>
+      <div class="page-footer__meta">
+        <span>Statyczna tablica (czysty HTML + CSS + JS) · źródło danych: <code>./stats.json</code> z lokalnej bazy SQLite</span>
+        <nav class="page-footer__links" aria-label="Linki projektu">
+          <a href="#metodologia" class="footer-link">Metodologia</a>
+          <a href="https://github.com/szymon-tomczak/pkp-plk-delay-monitor" class="footer-link" target="_blank" rel="noopener noreferrer">Repozytorium GitHub</a>
+          <a href="https://pdp-api.plk-sa.pl/swagger/index.html" class="footer-link" target="_blank" rel="noopener noreferrer">API PKP PLK (Swagger)</a>
+          <span id="schema-info" class="muted"></span>
+        </nav>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
