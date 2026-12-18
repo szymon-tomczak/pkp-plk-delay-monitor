@@ -488,9 +488,18 @@
       lastRecordedAt: safeText(train.last_recorded_at, ""),
     }));
 
-    // Defensively deduplicate identical train runs at the same station and planned time
+    // Defensively deduplicate schedule/order revisions of the same train at a station
     const deduped = [];
-    const byRun = new Map();
+    const byTrain = new Map();
+    const revisionsMatch = (a, b) => {
+      if (a.plannedDeparture && b.plannedDeparture && a.plannedDeparture === b.plannedDeparture) {
+        return true;
+      }
+      if (a.plannedArrival && b.plannedArrival && a.plannedArrival === b.plannedArrival) {
+        return true;
+      }
+      return false;
+    };
     for (const item of mapped) {
       const hasPlanned = Boolean(item.plannedArrival || item.plannedDeparture);
       const normNum = item.trainNumber.trim().toUpperCase();
@@ -498,31 +507,49 @@
         deduped.push(item);
         continue;
       }
-      const runKey = `${item.routeKey}|${normNum}|${item.plannedArrival}|${item.plannedDeparture}`;
-      const existingIdx = byRun.get(runKey);
+      const groupKey = `${item.routeKey}|${normNum}`;
+      let indices = byTrain.get(groupKey);
+      if (!indices) {
+        indices = [];
+        byTrain.set(groupKey, indices);
+      }
+      let existingIdx;
+      for (const candidateIdx of indices) {
+        if (revisionsMatch(deduped[candidateIdx], item)) {
+          existingIdx = candidateIdx;
+          break;
+        }
+      }
       if (existingIdx === undefined) {
-        byRun.set(runKey, deduped.length);
+        indices.push(deduped.length);
         deduped.push(item);
         continue;
       }
       const existing = deduped[existingIdx];
       const existingMs = parseIsoMs(existing.lastRecordedAt) ?? -1;
       const itemMs = parseIsoMs(item.lastRecordedAt) ?? -1;
-      if (itemMs >= existingMs) {
-        deduped[existingIdx] = {
-          ...item,
-          snapshotsCount: existing.snapshotsCount + item.snapshotsCount,
-          originStation: item.originStation || existing.originStation,
-          destinationStation: item.destinationStation || existing.destinationStation,
-        };
-      } else {
-        deduped[existingIdx] = {
-          ...existing,
-          snapshotsCount: existing.snapshotsCount + item.snapshotsCount,
-          originStation: existing.originStation || item.originStation,
-          destinationStation: existing.destinationStation || item.destinationStation,
-        };
-      }
+      const winner = itemMs >= existingMs ? item : existing;
+      const loser = itemMs >= existingMs ? existing : item;
+      deduped[existingIdx] = {
+        ...winner,
+        trainName: winner.trainName || loser.trainName,
+        carrierCode: winner.carrierCode || loser.carrierCode,
+        plannedArrival: winner.plannedArrival || loser.plannedArrival,
+        actualArrival: winner.actualArrival || loser.actualArrival,
+        arrivalDelayMinutes:
+          winner.plannedArrival || winner.actualArrival
+            ? winner.arrivalDelayMinutes
+            : loser.arrivalDelayMinutes,
+        plannedDeparture: winner.plannedDeparture || loser.plannedDeparture,
+        actualDeparture: winner.actualDeparture || loser.actualDeparture,
+        departureDelayMinutes:
+          winner.plannedDeparture || winner.actualDeparture
+            ? winner.departureDelayMinutes
+            : loser.departureDelayMinutes,
+        originStation: winner.originStation || loser.originStation,
+        destinationStation: winner.destinationStation || loser.destinationStation,
+        snapshotsCount: existing.snapshotsCount + item.snapshotsCount,
+      };
     }
     return deduped;
   }
@@ -568,7 +595,7 @@
       if (train.isCancelled || train.rawStatus === "Completed") {
         continue;
       }
-      const hasDep = Boolean(train.plannedDeparture || train.actualDeparture);
+      const hasDep = isStationDeparture(train);
       if (!hasDep) {
         continue;
       }
@@ -587,14 +614,46 @@
     return { activeCount: delays.length, meanDelay: Math.round(mean * 100) / 100 };
   }
 
+  function sameStationName(a, b) {
+    const na = normalizeSearch(a);
+    const nb = normalizeSearch(b);
+    return Boolean(na && nb && na === nb);
+  }
+
+  function isStationArrival(train) {
+    if (train.plannedArrival) {
+      return true;
+    }
+    if (sameStationName(train.originStation, train.stationName)) {
+      return false;
+    }
+    if (train.plannedDeparture) {
+      return false;
+    }
+    return Boolean(train.actualArrival);
+  }
+
+  function isStationDeparture(train) {
+    if (train.plannedDeparture) {
+      return true;
+    }
+    if (sameStationName(train.destinationStation, train.stationName)) {
+      return false;
+    }
+    if (train.plannedArrival) {
+      return false;
+    }
+    return Boolean(train.actualDeparture);
+  }
+
   function getStationEvents(routeKey, mode) {
     const result = [];
     for (const train of state.trains) {
       if (train.routeKey !== routeKey) {
         continue;
       }
-      const hasArr = Boolean(train.plannedArrival || train.actualArrival);
-      const hasDep = Boolean(train.plannedDeparture || train.actualDeparture);
+      const hasArr = isStationArrival(train);
+      const hasDep = isStationDeparture(train);
       if (mode === "departures") {
         if (hasDep || (!hasArr && !hasDep)) {
           result.push(train);
