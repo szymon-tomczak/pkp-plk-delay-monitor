@@ -1,7 +1,7 @@
 # Status projektu: PKP PLK Train Delay & Punctuality Monitor
 
 - **Data aktualizacji:** 2026-12-18
-- **Obecny etap:** **MVP Complete, Audited & Hardened** — wdrożono `18` modułów źródłowych `src/plk_monitor/`, `15`-modułową macierz testów `tests/` (`12` unit + `3` integration, `175` testów), `9` fixtures w `fixtures/`, statyczną ciemną tablicę dworcową `site_dist/` z dedykowanym widokiem stacji (`?station=...&tab=departures|arrivals`), oknem najbliższej godziny (z obsługą opóźnionych kursów z planem w przeszłości i bez archiwum), ładowaniem progresywnym po `5` pozycji oraz dużym dwudzielnym przełącznikiem `Odjazdy / Przyjazdy`, a także poprawki po całościowym audycie logiki, bezpieczeństwa i CI.
+- **Obecny etap:** **MVP Complete, Audited & Hardened** — wdrożono `18` modułów źródłowych `src/plk_monitor/`, `15`-modułową macierz testów `tests/` (`12` unit + `3` integration, `177` testów), `9` fixtures w `fixtures/`, statyczną ciemną tablicę dworcową `site_dist/` z dedykowanym widokiem stacji (`?station=...&tab=departures|arrivals`), relacjami pociągów (`origin_station` → `destination_station` z `/api/v1/schedules` `fullRoute=true`), klikalną mapą SVG, oknem najbliższej godziny, ładowaniem progresywnym po `5` pozycji oraz poprawkami po audycie live i bezpieczeństwa.
 
 ---
 
@@ -16,20 +16,20 @@
 | `src/plk_monitor/config.py` | `DONE` | Precedencja CLI > Env/.env (case-insensitive `CONFIG_FILE` z obsługą `export`), `SecretStr`, port `443` dla webhooka, walidacja fail-fast (exit `2`), rozdzielone bazy `monitor_demo.db` / `monitor_live.db` |
 | `src/plk_monitor/logging_config.py` | `DONE` | Logowanie JSON/console + `RedactingFilter` (rozszerzone klucze sekretów, redakcja wyjątków i ochrona przed CRLF log injection w `_ConsoleFormatter`) |
 | `src/plk_monitor/models.py` | `DONE` | Typowane modele domenowe (`TrainOperationRecord`, `TrainSnapshot`, `ScheduleTrainMeta`, `DailyNetworkStats`, `AlertEvent` z `course_key`, `QuotaStatus`, `DailyStats`) |
-| `src/plk_monitor/api_contract.py` | `DONE` | `TrainDataProvider`, `LivePlkApiClient` (bezpieczne `_safe_bool`), `MockPlkApiClient` (przesuwanie znaczników czasu do `operating_date` / `reference_now_local`) |
+| `src/plk_monitor/api_contract.py` | `DONE` | `TrainDataProvider`, `LivePlkApiClient` (`fullRoute=true` + `dictionaries=true` dla `/schedules`, ekstrakcja `origin_station`/`destination_station`, bezpieczne `_safe_bool`), `MockPlkApiClient` (przesuwanie znaczników czasu do `operating_date` / `reference_now_local`) |
 | `src/plk_monitor/http_client.py` | `DONE` | `httpx.AsyncClient`, TLS >= 1.2, retry/backoff, obsługa `429`/`410` |
 | `src/plk_monitor/quota.py` | `DONE` | `DualWindowBudgeter` (`90/h`, `900/day`, rezerwa retry `44/d`) + SQLite `quota_ledger` |
 | `src/plk_monitor/scheduler.py` | `DONE` | `AdaptiveScheduler` (peak `90s` / idle `300s`, churn switch, pacing guard) |
 | `src/plk_monitor/cache.py` | `DONE` | `CacheProtocol`, `InMemoryTTLCache` (`60s`), `stale-if-error` |
-| `src/plk_monitor/storage.py` | `DONE` | `SqliteStorage` (WAL, `RLock`, migracje `delay_snapshots` i `sent_alerts.course_key`, aktualizacja `planned_*`, dezaktywacja przy pustej liście tras, `prune_old_records(keep_days=30)`) + `StorageProtocol` |
+| `src/plk_monitor/storage.py` | `DONE` | `SqliteStorage` (WAL, `RLock`, migracje `delay_snapshots`, `sent_alerts.course_key` i `schedule_metadata.origin_station`/`destination_station`, aktualizacja `planned_*`, dezaktywacja przy pustej liście tras, `prune_old_records(keep_days=30)`) + `StorageProtocol` |
 | `src/plk_monitor/alerts.py` | `DONE` | `AlertEngine`, progi opóźnień/odwołań, cooldown `60m` w SQLite **per kurs** (`course_key`), webhook SSRF-guarded (port `443`) |
 | `src/plk_monitor/ssrf.py` | `DONE` | Guard SSRF + IP pinning + SNI + blokada `\` i opcjonalna allowlista portów |
 | `src/plk_monitor/web.py` | `DONE` | FastAPI `/status` i `/health` (cache/DB only, spójne pola `train_name`/`carrier_code`, nagłówki bezpieczeństwa HTTP `nosniff`/`DENY`/`no-referrer`/`no-store`, bezpieczny handler `500`) |
 | `src/plk_monitor/daily_stats.py` | `DONE` | Agregacja unikalnych kursów (spójna z `site_export`: bez `Scheduled` w punktualności, obcięcie ujemnych opóźnień, bez `Cancelled` w `max_delay`), `23:15 Europe/Warsaw` + catch-up `00:00–02:00` |
-| `src/plk_monitor/site_export.py` | `DONE` | Eksporter SQLite (`mode=ro`, `PRAGMA query_only`, allowlista tabel, `NamedTemporaryFile`, `0` API calls) → `site_dist/stats.json` (unikalny kurs na dobę, recency dla `planned_*`, `active_arrivals_count`, pełna lista `trains[]`, historia `7–14` dni) |
+| `src/plk_monitor/site_export.py` | `DONE` | Eksporter SQLite (`mode=ro`, `PRAGMA query_only`, allowlista tabel, `NamedTemporaryFile`, `0` API calls) → `site_dist/stats.json` (unikalny kurs na dobę + deduplikacja rewizji kursu o tej samej planowej godzinie, recency dla `planned_*`, relacje `origin_station`/`destination_station`, `active_arrivals_count`, pełna lista `trains[]`, historia `7–14` dni) |
 | `src/plk_monitor/site_publish.py` | `DONE` | Bezpieczna publikacja dokładnie 4 plików z `site_dist/` na `gh-pages` (walidacja top-level kluczy `stats.json`, blokada `-` w `remote_url`, redakcja błędów `git`, `--dry-run`) |
 
-### Testy (`tests/`, 15 modułów testowych + `conftest.py`, 174 testy)
+### Testy (`tests/`, 15 modułów testowych + `conftest.py`, 177 testów)
 | Moduł | Status | Uwagi |
 |---|---|---|
 | `tests/conftest.py` | `DONE` | Wspólne fixtures testowe |
@@ -41,9 +41,9 @@
 | `tests/unit/test_security_redaction.py` | `DONE` | `3` testy PASS (w tym redakcja wyjątków i CRLF w `_ConsoleFormatter`) |
 | `tests/unit/test_config_validation.py` | `DONE` | `14` testów PASS |
 | `tests/unit/test_ssrf_guard.py` | `DONE` | `66` testów PASS (w tym blokada `\` i portów innych niż `443`) |
-| `tests/unit/test_api_contract.py` | `DONE` | `7` testów PASS (w tym `_safe_bool` i przesuwanie godzin w `MockPlkApiClient`) |
+| `tests/unit/test_api_contract.py` | `DONE` | `8` testów PASS (w tym `_safe_bool`, przesuwanie godzin w `MockPlkApiClient` i `origin_station`/`destination_station` w `/schedules`) |
 | `tests/unit/test_daily_report.py` | `DONE` | `5` testów PASS (deduplikacja kursów, wykluczenie `Scheduled`, catch-up `00:00–02:00`) |
-| `tests/unit/test_site_export.py` | `DONE` | `18` testów PASS (deduplikacja kursów, wzbogacanie ze `schedule_metadata`, próg `5` min, brak sieci, `mode=ro`, `network_stats`, CLI `--demo`) |
+| `tests/unit/test_site_export.py` | `DONE` | `19` testów PASS (deduplikacja kursów i rewizji, wzbogacanie ze `schedule_metadata` + relacje, próg `5` min, brak sieci, `mode=ro`, `network_stats`, CLI `--demo`) |
 | `tests/unit/test_site_publish.py` | `DONE` | `20` testów PASS (w tym allowlista top-level kluczy `stats.json` i blokada `-` w URL) |
 | `tests/integration/test_api_status_health.py` | `DONE` | `6` testów PASS (w tym nagłówki bezpieczeństwa HTTP) |
 | `tests/integration/test_poller_e2e.py` | `DONE` | `5` testów PASS (w tym niepełna paginacja bez awansu kursora i `prune_old_records`) |
@@ -59,7 +59,7 @@
 | `.github/workflows/ci.yml` | `DONE` | `lint-type-test` (`ruff`, `mypy`, `pytest`), `secret-scan` (`gitleaks`), `docker-build-check` |
 | `.github/workflows/live_monitor.yml` | `DONE` | Automatyzacja LIVE: `cron: "*/30 * * * *"` + `workflow_dispatch`, efemeryczny `GIT_CONFIG_VALUE_0` (bez zapisu `GITHUB_TOKEN` do `~/.gitconfig`), retencja 30d + `PRAGMA integrity_check` przed zapisem `actions/cache`, publikacja `gh-pages` po `23:15 Europe/Warsaw` |
 | `Dockerfile`, `.dockerignore`, `docker-compose.yml` | `DONE` | Multi-stage `python:3.12-slim`, non-root `UID 10001`, `read_only: true`, `cap_drop: ALL`, port bindowany na `127.0.0.1:8000`, `tmpfs /tmp`, wolumeny `plk_data`/`plk_output`, profile `demo` i `live` |
-| `site_dist/index.html`, `styles.css`, `app.js`, `stats.json` | `DONE` | Statyczna ciemna tablica dworcowa (ścisłe CSP + `no-referrer`, zero `innerHTML`/`eval`): schematyczna mapa SVG + `ZKA Krosno → Zagórz`, kafelki KPI, sekcja `network_stats`, karty stacji ze skrótami `Odjazdy`/`Przyjazdy`, dedykowany widok stacji (`?station=...&tab=...`), duży dwudzielny przełącznik `Odjazdy / Przyjazdy`, okno **najbliższej godziny** (bez przeszłości/archiwum, z obsługą opóźnionych z planem w przeszłości), ładowanie po `5` pozycji, auto-odświeżanie co `30 s`, wykres trendu 14d |
+| `site_dist/index.html`, `styles.css`, `app.js`, `stats.json` | `DONE` | Statyczna ciemna tablica dworcowa (ścisłe CSP + `no-referrer`, zero `innerHTML`/`eval`): klikalna mapa SVG + `ZKA Krosno → Zagórz`, kafelki KPI, sekcja `network_stats`, karty stacji ze skrótami `Odjazdy`/`Przyjazdy`, dedykowany widok stacji (`?station=...&tab=...`) z relacją `skąd → dokąd`, duży dwudzielny przełącznik `Odjazdy / Przyjazdy`, okno **najbliższej godziny**, ładowanie po `5` pozycji, auto-odświeżanie co `30 s`, wykres trendu 14d z tooltipami i całkowitymi podziałkami osi Y, linki w stopce |
 
 ---
 
@@ -70,7 +70,7 @@
 | `ruff check .` (`G11`) | `PASS` | `All checks passed!` (exit `0`) |
 | `ruff format --check .` (`G11`) | `PASS` | `35 files already formatted` (exit `0`) |
 | `mypy src/` (`G11`) | `PASS` | `Success: no issues found in 18 source files` (exit `0`) |
-| `pytest -v` (pełna macierz) | `PASS` | `175 passed, 1 warning` (`StarletteDeprecationWarning` w `fastapi/testclient.py`) |
+| `pytest -v` (pełna macierz) | `PASS` | `177 passed, 1 warning` (`StarletteDeprecationWarning` w `fastapi/testclient.py`) |
 | `python -m plk_monitor.site_publish --dry-run` | `PASS` | `Dry-run OK (not pushed): app.js, index.html, stats.json, styles.css -> origin/gh-pages` |
 | Weryfikacja w przeglądarce (`site_dist/`, desktop `1280x900` + mobile `375x812`) | `PASS` | `0` błędów konsoli i sieci (`4/4` HTTP `200`), `0` poziomego przepełnienia; działające filtrowanie mapką SVG, filtr problemów, odznaki przewoźników, katalog `28` składów Tarnów z SVG (`IC Wetlina`, `IC Bieszczady`, `IC Malinowski`, `EIP Pendolino`), jawny brak składu dla nieznanych pociągów, baner `>30h`, `0` użyć `innerHTML`/`eval` |
 | GitHub Actions CI (`.github/workflows/ci.yml`) | `PASS (CI)` | Zielone (`lint-type-test`, `secret-scan`, `docker-build-check`) |
