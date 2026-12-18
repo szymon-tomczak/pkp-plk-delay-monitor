@@ -266,11 +266,22 @@ def _collapse_courses(
                 destination_station=course.destination_station,
             )
 
-    # Secondary pass: deduplicate schedule/order revisions of the exact same train
-    # at the same station and planned timestamp (keeping the most recent snapshot).
+    # Secondary pass: deduplicate schedule/order revisions of the same train at the same
+    # station on the same operating date when planned_departure or planned_arrival matches.
     dedup_latest: dict[tuple[str, str, str, str], _SnapshotRow] = {}
     dedup_counts: dict[tuple[str, str, str, str], int] = {}
-    revision_winners: dict[tuple[str, str, str, str, str], tuple[str, str, str, str]] = {}
+    groups: dict[tuple[str, str, str], list[tuple[str, str, str, str]]] = {}
+
+    def _revisions_match(a: _SnapshotRow, b: _SnapshotRow) -> bool:
+        if (
+            a.planned_departure
+            and b.planned_departure
+            and a.planned_departure == b.planned_departure
+        ):
+            return True
+        return bool(
+            a.planned_arrival and b.planned_arrival and a.planned_arrival == b.planned_arrival
+        )
 
     for key, course in latest.items():
         norm_train = course.train_number.strip().upper()
@@ -280,30 +291,67 @@ def _collapse_courses(
             dedup_counts[key] = counts[key]
             continue
 
-        rev_key = (
-            course.route_key,
-            course.operating_date,
-            norm_train,
-            course.planned_arrival or "",
-            course.planned_departure or "",
-        )
-        existing_key = revision_winners.get(rev_key)
-        if existing_key is None:
-            revision_winners[rev_key] = key
+        group_key = (course.route_key, course.operating_date, norm_train)
+        existing_keys = groups.setdefault(group_key, [])
+        matched_key: tuple[str, str, str, str] | None = None
+        for candidate_key in existing_keys:
+            if _revisions_match(dedup_latest[candidate_key], course):
+                matched_key = candidate_key
+                break
+
+        if matched_key is None:
+            existing_keys.append(key)
             dedup_latest[key] = course
             dedup_counts[key] = counts[key]
             continue
 
-        existing_course = dedup_latest[existing_key]
-        merged_count = dedup_counts[existing_key] + counts[key]
-        if course.recency > existing_course.recency:
-            del dedup_latest[existing_key]
-            del dedup_counts[existing_key]
-            revision_winners[rev_key] = key
-            dedup_latest[key] = course
+        existing_course = dedup_latest[matched_key]
+        merged_count = dedup_counts[matched_key] + counts[key]
+        winner, loser = (
+            (course, existing_course)
+            if course.recency > existing_course.recency
+            else (existing_course, course)
+        )
+        merged_row = _SnapshotRow(
+            row_id=winner.row_id,
+            route_key=winner.route_key,
+            station_name=winner.station_name,
+            operating_date=winner.operating_date,
+            schedule_id=winner.schedule_id,
+            order_id=winner.order_id,
+            train_number=winner.train_number,
+            train_name=winner.train_name or loser.train_name,
+            carrier_code=winner.carrier_code or loser.carrier_code,
+            status=winner.status,
+            delay_minutes=winner.delay_minutes,
+            recorded_at=winner.recorded_at,
+            planned_arrival=winner.planned_arrival or loser.planned_arrival,
+            actual_arrival=winner.actual_arrival or loser.actual_arrival,
+            arrival_delay_minutes=(
+                winner.arrival_delay_minutes
+                if winner.planned_arrival or winner.actual_arrival
+                else loser.arrival_delay_minutes
+            ),
+            planned_departure=winner.planned_departure or loser.planned_departure,
+            actual_departure=winner.actual_departure or loser.actual_departure,
+            departure_delay_minutes=(
+                winner.departure_delay_minutes
+                if winner.planned_departure or winner.actual_departure
+                else loser.departure_delay_minutes
+            ),
+            origin_station=winner.origin_station or loser.origin_station,
+            destination_station=winner.destination_station or loser.destination_station,
+        )
+        if winner is course:
+            del dedup_latest[matched_key]
+            del dedup_counts[matched_key]
+            idx = existing_keys.index(matched_key)
+            existing_keys[idx] = key
+            dedup_latest[key] = merged_row
             dedup_counts[key] = merged_count
         else:
-            dedup_counts[existing_key] = merged_count
+            dedup_latest[matched_key] = merged_row
+            dedup_counts[matched_key] = merged_count
 
     return dedup_latest, dedup_counts
 
@@ -343,6 +391,32 @@ def _aggregate(rows: Sequence[_SnapshotRow], threshold: int) -> Aggregate:
     )
 
 
+def _same_station_name(a: str | None, b: str | None) -> bool:
+    return bool(a and b and a.strip().casefold() == b.strip().casefold())
+
+
+def _is_station_arrival(course: _SnapshotRow) -> bool:
+    """Return True if course represents a real arrival at course.station_name."""
+    if course.planned_arrival:
+        return True
+    if _same_station_name(course.origin_station, course.station_name):
+        return False
+    if course.planned_departure:
+        return False
+    return bool(course.actual_arrival)
+
+
+def _is_station_departure(course: _SnapshotRow) -> bool:
+    """Return True if course represents a real departure from course.station_name."""
+    if course.planned_departure:
+        return True
+    if _same_station_name(course.destination_station, course.station_name):
+        return False
+    if course.planned_arrival:
+        return False
+    return bool(course.actual_departure)
+
+
 def _route_departure_stats(
     latest_courses: Sequence[_SnapshotRow],
     now_utc: datetime,
@@ -356,8 +430,8 @@ def _route_departure_stats(
     horizon = now_utc + timedelta(minutes=60)
 
     for course in latest_courses:
-        has_arrival = bool(course.planned_arrival or course.actual_arrival)
-        has_departure = bool(course.planned_departure or course.actual_departure)
+        has_arrival = _is_station_arrival(course)
+        has_departure = _is_station_departure(course)
         if has_arrival:
             arrivals_count += 1
             if course.status != _COMPLETED:
@@ -411,8 +485,8 @@ def _build_train_courses(
         is_cancelled = course.status == _CANCELLED
         is_scheduled = course.status == _SCHEDULED
         delay = None if is_cancelled else max(0, course.delay_minutes)
-        has_arrival = bool(course.planned_arrival or course.actual_arrival)
-        has_departure = bool(course.planned_departure or course.actual_departure)
+        has_arrival = _is_station_arrival(course)
+        has_departure = _is_station_departure(course)
         arrival_delay = (
             None if (is_cancelled or not has_arrival) else max(0, course.arrival_delay_minutes)
         )

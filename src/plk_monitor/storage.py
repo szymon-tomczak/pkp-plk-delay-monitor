@@ -478,12 +478,16 @@ class SqliteStorage:
                         planned_arrival = COALESCE(
                             excluded.planned_arrival, delay_snapshots.planned_arrival
                         ),
-                        actual_arrival = excluded.actual_arrival,
+                        actual_arrival = COALESCE(
+                            excluded.actual_arrival, delay_snapshots.actual_arrival
+                        ),
                         arrival_delay_minutes = excluded.arrival_delay_minutes,
                         planned_departure = COALESCE(
                             excluded.planned_departure, delay_snapshots.planned_departure
                         ),
-                        actual_departure = excluded.actual_departure,
+                        actual_departure = COALESCE(
+                            excluded.actual_departure, delay_snapshots.actual_departure
+                        ),
                         departure_delay_minutes = excluded.departure_delay_minutes,
                         effective_delay_minutes = excluded.effective_delay_minutes,
                         recorded_at = excluded.recorded_at;

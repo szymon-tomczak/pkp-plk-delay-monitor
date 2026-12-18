@@ -877,3 +877,147 @@ def test_duplicate_train_revisions_at_same_planned_time_are_deduplicated(
     assert by_dep["2026-12-17T18:04:00Z"]["last_recorded_at"] == "2026-12-17T17:40:00Z"
     assert by_dep["2026-12-17T18:04:00Z"]["snapshots_count"] == 2
     assert by_dep["2026-12-17T20:04:00Z"]["snapshots_count"] == 1
+
+
+def test_terminating_and_originating_synthetic_actual_times_are_not_misclassified(
+    db: SqliteStorage,
+) -> None:
+    """Terminating train with synthetic actual_departure (and planned_departure=None) must NOT
+    count as a departure; originating train with synthetic actual_arrival (and planned_arrival=None)
+    must NOT count as an arrival.
+    """
+    from plk_monitor.models import ScheduleTrainMeta
+
+    now = datetime(2026, 12, 17, 20, 30, 0, tzinfo=UTC)
+    db.upsert_schedule_metadata(
+        [
+            ScheduleTrainMeta(
+                schedule_id="2027",
+                order_id="519016002",
+                train_number="IC 30111",
+                train_name="WETLINA (P22)",
+                carrier_code="IC",
+                origin_station="Kraków Główny",
+                destination_station="Stacja A",
+            ),
+            ScheduleTrainMeta(
+                schedule_id="2027",
+                order_id="330352243",
+                train_number="IC 33110",
+                train_name="WETLINA (P22)",
+                carrier_code="IC",
+                origin_station="Stacja A",
+                destination_station="Kraków Główny",
+            ),
+        ]
+    )
+    # Terminating at Stacja A: planned_arrival set, planned_departure=None, synthetic actual_dep
+    db.upsert_snapshot(
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="IC 30111",
+            train_name="WETLINA (P22)",
+            carrier_code="IC",
+            station_id="100",
+            station_name="Stacja A",
+            operating_date=DAY,
+            schedule_id="2027",
+            order_id="519016002",
+            data_version="dv-1",
+            train_status=TrainStatus.RUNNING,
+            planned_arrival="2026-12-17T20:58:00Z",
+            actual_arrival="2026-12-17T21:06:00Z",
+            arrival_delay_minutes=8,
+            planned_departure=None,
+            actual_departure="2026-12-17T21:08:00Z",
+            departure_delay_minutes=0,
+            effective_delay_minutes=8,
+            recorded_at="2026-12-17T20:27:00Z",
+        )
+    )
+    # Originating at Stacja A: planned_arrival None, synthetic actual_arrival, planned_departure set
+    db.upsert_snapshot(
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="IC 33110",
+            train_name="WETLINA (P22)",
+            carrier_code="IC",
+            station_id="100",
+            station_name="Stacja A",
+            operating_date=DAY,
+            schedule_id="2027",
+            order_id="330352243",
+            data_version="dv-1",
+            train_status=TrainStatus.RUNNING,
+            planned_arrival=None,
+            actual_arrival="2026-12-17T20:50:00Z",
+            arrival_delay_minutes=0,
+            planned_departure="2026-12-17T21:00:00Z",
+            actual_departure="2026-12-17T21:04:00Z",
+            departure_delay_minutes=4,
+            effective_delay_minutes=4,
+            recorded_at="2026-12-17T20:27:00Z",
+        )
+    )
+
+    doc = _build(db, now_utc=now)
+    route_a = next(r for r in doc["routes"] if r["route_key"] == "R-A")
+    assert route_a["arrivals_count"] == 1
+    assert route_a["departures_count"] == 1
+    assert route_a["active_arrivals_count"] == 1
+    assert route_a["active_departures_count"] == 1
+    assert route_a["active_departures_mean_delay_minutes"] == 4.0
+
+    by_num = {t["train_number"]: t for t in doc["trains"]}
+    assert by_num["IC 30111"]["arrival_delay_minutes"] == 8
+    assert by_num["IC 30111"]["departure_delay_minutes"] is None
+    assert by_num["IC 33110"]["arrival_delay_minutes"] is None
+    assert by_num["IC 33110"]["departure_delay_minutes"] == 4
+
+
+def test_revisions_with_shifted_arrival_and_same_departure_collapse_cleanly(
+    db: SqliteStorage,
+) -> None:
+    """Two revisions with identical planned_departure and shifted planned_arrival must collapse."""
+    db.upsert_snapshot(
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="IC 63100",
+            station_id="100",
+            station_name="Stacja A",
+            operating_date=DAY,
+            schedule_id="2027",
+            order_id="101",
+            data_version="dv-1",
+            train_status=TrainStatus.RUNNING,
+            planned_arrival="2026-12-17T09:49:00Z",
+            planned_departure="2026-12-17T09:54:00Z",
+            departure_delay_minutes=5,
+            effective_delay_minutes=5,
+            recorded_at="2026-12-17T09:30:00Z",
+        )
+    )
+    db.upsert_snapshot(
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="IC 63100",
+            station_id="100",
+            station_name="Stacja A",
+            operating_date=DAY,
+            schedule_id="2027",
+            order_id="102",
+            data_version="dv-2",
+            train_status=TrainStatus.COMPLETED,
+            planned_arrival="2026-12-17T09:50:24Z",
+            planned_departure="2026-12-17T09:54:00Z",
+            departure_delay_minutes=0,
+            effective_delay_minutes=0,
+            recorded_at="2026-12-17T10:00:00Z",
+        )
+    )
+
+    doc = _build(db)
+    assert doc["summary"]["unique_courses"] == 1
+    assert len(doc["trains"]) == 1
+    assert doc["trains"][0]["status"] == "Completed"
+    assert doc["trains"][0]["snapshots_count"] == 2
