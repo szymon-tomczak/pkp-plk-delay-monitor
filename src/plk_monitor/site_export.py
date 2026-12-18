@@ -442,7 +442,30 @@ def _fetch_snapshot_rows(
         "actual_departure",
         "departure_delay_minutes",
     }.issubset(cols)
-    if has_rich_cols and has_time_cols:
+    has_schedule_meta = _table_exists(conn, "schedule_metadata")
+    if has_rich_cols and has_time_cols and has_schedule_meta:
+        query = """
+        SELECT ds.id, tr.route_key, tr.station_name, ds.operating_date,
+               ds.schedule_id, ds.order_id,
+               COALESCE(
+                   NULLIF(sm.train_number, ''),
+                   NULLIF(ds.train_number, ''),
+                   tr.train_number
+               ) AS train_number,
+               COALESCE(NULLIF(sm.train_name, ''), ds.train_name) AS train_name,
+               COALESCE(NULLIF(sm.carrier_code, ''), ds.carrier_code, tr.carrier_code)
+                   AS carrier_code,
+               ds.train_status, ds.effective_delay_minutes, ds.recorded_at,
+               ds.planned_arrival, ds.actual_arrival, ds.arrival_delay_minutes,
+               ds.planned_departure, ds.actual_departure, ds.departure_delay_minutes
+        FROM delay_snapshots ds
+        JOIN tracked_routes tr ON tr.id = ds.route_id
+        LEFT JOIN schedule_metadata sm
+            ON sm.schedule_id = ds.schedule_id AND sm.order_id = ds.order_id
+        WHERE ds.operating_date BETWEEN ? AND ?
+        ORDER BY ds.operating_date ASC, ds.recorded_at ASC, ds.id ASC;
+        """
+    elif has_rich_cols and has_time_cols:
         query = """
         SELECT ds.id, tr.route_key, tr.station_name, ds.operating_date,
                ds.schedule_id, ds.order_id,

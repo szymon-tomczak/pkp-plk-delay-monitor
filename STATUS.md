@@ -1,7 +1,7 @@
 # Status projektu: PKP PLK Train Delay & Punctuality Monitor
 
 - **Data aktualizacji:** 2026-12-18
-- **Obecny etap:** **MVP Complete, Audited & Hardened** — wdrożono `18` modułów źródłowych `src/plk_monitor/`, `15`-modułową macierz testów `tests/` (`12` unit + `3` integration, `174` testy), `9` fixtures w `fixtures/`, statyczną ciemną tablicę dworcową `site_dist/` z dedykowanym widokiem stacji (`?station=...&tab=departures|arrivals`), oknem najbliższej godziny (z obsługą opóźnionych kursów z planem w przeszłości i bez archiwum), ładowaniem progresywnym po `5` pozycji oraz dużym dwudzielnym przełącznikiem `Odjazdy / Przyjazdy`, a także poprawki po całościowym audycie logiki, bezpieczeństwa i CI.
+- **Obecny etap:** **MVP Complete, Audited & Hardened** — wdrożono `18` modułów źródłowych `src/plk_monitor/`, `15`-modułową macierz testów `tests/` (`12` unit + `3` integration, `175` testów), `9` fixtures w `fixtures/`, statyczną ciemną tablicę dworcową `site_dist/` z dedykowanym widokiem stacji (`?station=...&tab=departures|arrivals`), oknem najbliższej godziny (z obsługą opóźnionych kursów z planem w przeszłości i bez archiwum), ładowaniem progresywnym po `5` pozycji oraz dużym dwudzielnym przełącznikiem `Odjazdy / Przyjazdy`, a także poprawki po całościowym audycie logiki, bezpieczeństwa i CI.
 
 ---
 
@@ -43,7 +43,7 @@
 | `tests/unit/test_ssrf_guard.py` | `DONE` | `66` testów PASS (w tym blokada `\` i portów innych niż `443`) |
 | `tests/unit/test_api_contract.py` | `DONE` | `7` testów PASS (w tym `_safe_bool` i przesuwanie godzin w `MockPlkApiClient`) |
 | `tests/unit/test_daily_report.py` | `DONE` | `5` testów PASS (deduplikacja kursów, wykluczenie `Scheduled`, catch-up `00:00–02:00`) |
-| `tests/unit/test_site_export.py` | `DONE` | `17` testów PASS (deduplikacja kursów, próg `5` min, brak sieci, `mode=ro`, `network_stats`, CLI `--demo`) |
+| `tests/unit/test_site_export.py` | `DONE` | `18` testów PASS (deduplikacja kursów, wzbogacanie ze `schedule_metadata`, próg `5` min, brak sieci, `mode=ro`, `network_stats`, CLI `--demo`) |
 | `tests/unit/test_site_publish.py` | `DONE` | `20` testów PASS (w tym allowlista top-level kluczy `stats.json` i blokada `-` w URL) |
 | `tests/integration/test_api_status_health.py` | `DONE` | `6` testów PASS (w tym nagłówki bezpieczeństwa HTTP) |
 | `tests/integration/test_poller_e2e.py` | `DONE` | `5` testów PASS (w tym niepełna paginacja bez awansu kursora i `prune_old_records`) |
@@ -70,7 +70,7 @@
 | `ruff check .` (`G11`) | `PASS` | `All checks passed!` (exit `0`) |
 | `ruff format --check .` (`G11`) | `PASS` | `35 files already formatted` (exit `0`) |
 | `mypy src/` (`G11`) | `PASS` | `Success: no issues found in 18 source files` (exit `0`) |
-| `pytest -v` (pełna macierz) | `PASS` | `174 passed, 1 warning` (`StarletteDeprecationWarning` w `fastapi/testclient.py`) |
+| `pytest -v` (pełna macierz) | `PASS` | `175 passed, 1 warning` (`StarletteDeprecationWarning` w `fastapi/testclient.py`) |
 | `python -m plk_monitor.site_publish --dry-run` | `PASS` | `Dry-run OK (not pushed): app.js, index.html, stats.json, styles.css -> origin/gh-pages` |
 | Weryfikacja w przeglądarce (`site_dist/`, desktop `1280x900` + mobile `375x812`) | `PASS` | `0` błędów konsoli i sieci (`4/4` HTTP `200`), `0` poziomego przepełnienia; działające filtrowanie mapką SVG, filtr problemów, odznaki przewoźników, katalog `28` składów Tarnów z SVG (`IC Wetlina`, `IC Bieszczady`, `IC Malinowski`, `EIP Pendolino`), jawny brak składu dla nieznanych pociągów, baner `>30h`, `0` użyć `innerHTML`/`eval` |
 | GitHub Actions CI (`.github/workflows/ci.yml`) | `PASS (CI)` | Zielone (`lint-type-test`, `secret-scan`, `docker-build-check`) |

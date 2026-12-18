@@ -750,3 +750,51 @@ def test_legacy_delay_snapshots_migration_preserves_rows_and_enables_multi_train
         assert {r.train_number for r in new_rows} == {"REG 30510", "SKA1 33100"}
     finally:
         storage.close()
+
+
+def test_site_export_enriches_stale_station_placeholder_from_schedule_metadata(
+    db: SqliteStorage,
+) -> None:
+    """When delay_snapshots stored a station placeholder before /schedules synced,
+    site_export must backfill train_number, train_name, and carrier_code from schedule_metadata.
+    """
+    from plk_monitor.models import ScheduleTrainMeta
+
+    db.upsert_snapshot(
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="Tarnow",
+            train_name=None,
+            carrier_code=None,
+            station_id="80630",
+            station_name="Tarnów",
+            operating_date=DAY,
+            schedule_id="2027",
+            order_id="33100",
+            data_version="dv-before-sched",
+            train_status=TrainStatus.SCHEDULED,
+            planned_departure="2026-12-17T17:52:00Z",
+            departure_delay_minutes=5,
+            effective_delay_minutes=5,
+            recorded_at="2026-12-17T17:40:00Z",
+        )
+    )
+    db.upsert_schedule_metadata(
+        [
+            ScheduleTrainMeta(
+                schedule_id="2027",
+                order_id="33100",
+                train_number="IC 33100",
+                train_name="MALINOWSKI",
+                carrier_code="IC",
+                commercial_category="IC",
+            )
+        ]
+    )
+
+    doc = _build(db)
+    assert len(doc["trains"]) == 1
+    train = doc["trains"][0]
+    assert train["train_number"] == "IC 33100"
+    assert train["train_name"] == "MALINOWSKI"
+    assert train["carrier_code"] == "IC"

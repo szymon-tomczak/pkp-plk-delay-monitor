@@ -1445,8 +1445,17 @@
       }
 
       const numEl = document.createElement("span");
-      numEl.className = "board-row__number";
-      numEl.textContent = train.trainNumber;
+      const isStationFallback =
+        !train.carrierCode &&
+        !train.trainName &&
+        normalizeSearch(train.trainNumber) === normalizeSearch(train.stationName);
+      if (isStationFallback) {
+        numEl.className = "board-row__number muted";
+        numEl.textContent = "Numer pociągu niedostępny";
+      } else {
+        numEl.className = "board-row__number";
+        numEl.textContent = train.trainNumber;
+      }
       trainLine.appendChild(numEl);
 
       if (train.trainName) {

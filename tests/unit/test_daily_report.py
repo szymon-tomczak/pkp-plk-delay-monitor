@@ -136,9 +136,10 @@ def test_aggregate_daily_stats_punctuality_math() -> None:
 
 
 def test_aggregate_daily_stats_excludes_scheduled_clamps_early_and_ignores_cancelled_max() -> None:
+    route = "WAW-KRK-IC1300"
     snaps = [
         TrainSnapshot(
-            route_key="WAW-KRK-IC1300",
+            route_key=route,
             train_number="IC 1300",
             station_id="33506",
             station_name="Warszawa",
@@ -153,7 +154,7 @@ def test_aggregate_daily_stats_excludes_scheduled_clamps_early_and_ignores_cance
             recorded_at="2026-12-17T08:00:00Z",
         ),
         TrainSnapshot(
-            route_key="WAW-KRK-IC1300",
+            route_key=route,
             train_number="IC 1301",
             station_id="33506",
             station_name="Warszawa",
@@ -168,7 +169,7 @@ def test_aggregate_daily_stats_excludes_scheduled_clamps_early_and_ignores_cance
             recorded_at="2026-12-17T08:00:00Z",
         ),
         TrainSnapshot(
-            route_key="WAW-KRK-IC1300",
+            route_key=route,
             train_number="IC 1302",
             station_id="33506",
             station_name="Warszawa",
@@ -183,7 +184,7 @@ def test_aggregate_daily_stats_excludes_scheduled_clamps_early_and_ignores_cance
             recorded_at="2026-12-17T08:00:00Z",
         ),
         TrainSnapshot(
-            route_key="WAW-KRK-IC1300",
+            route_key=route,
             train_number="IC 1303",
             station_id="33506",
             station_name="Warszawa",

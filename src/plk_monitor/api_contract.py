@@ -739,7 +739,7 @@ class LivePlkApiClient:
     ) -> list[ScheduleTrainMeta]:
         """Fetch train numbers, names, and carriers from /api/v1/schedules (best-effort)."""
         params: dict[str, Any] = {
-            "dateFrom": operating_date.isoformat(),
+            "dateFrom": (operating_date - timedelta(days=1)).isoformat(),
             "dateTo": operating_date.isoformat(),
             "fullRoute": "false",
             "dictionaries": "false",

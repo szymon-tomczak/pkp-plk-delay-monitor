@@ -51,6 +51,7 @@ _LAST_POLL_AT_KEY = "last_poll_at"
 _POLLING_MODE_KEY = "polling_mode"
 _LAST_DAILY_REPORT_DATE_KEY = "last_daily_report_date"
 _LAST_SCHEDULES_SYNC_KEY = "last_schedules_sync"
+_LAST_SCHEDULES_VERSION_KEY = "last_schedules_version"
 _MAX_PAGES_PER_TICK = 10
 _OPERATIONS_PAGE_SIZE = 2500
 
@@ -140,6 +141,7 @@ class PollerService:
             for snap in self._storage.get_latest_snapshots(limit=200):
                 self._latest_by_route.setdefault(snap.route_key, snap)
         self._schedule_meta = self._storage.get_schedule_metadata_map()
+        self._last_schedules_version = self._storage.get_poller_state(_LAST_SCHEDULES_VERSION_KEY)
 
     def _station_ids(self) -> list[str]:
         return list(dict.fromkeys(r.station_id for r in self._settings.tracked_routes))
@@ -217,6 +219,7 @@ class PollerService:
         result = await self._provider.check_data_version()
         if result.schedules_version:
             self._last_schedules_version = result.schedules_version
+            self._storage.set_poller_state(_LAST_SCHEDULES_VERSION_KEY, result.schedules_version)
         return result.data_version
 
     async def sync_schedule_metadata(
@@ -704,6 +707,9 @@ async def _run_cli_oneshot(
         if run_once:
             await runtime.poller.sync_schedule_metadata()
             result = await runtime.poller.poll_once()
+            # Re-sync schedule metadata if /data-version reported a newer schedulesVersion
+            # or if previously unseen courses were persisted without cached metadata.
+            await runtime.poller.sync_schedule_metadata()
             network_stats: DailyNetworkStats | None = None
             if result.outcome != "auth_error":
                 network_stats = await runtime.poller.refresh_network_stats()
