@@ -375,7 +375,15 @@
       return "";
     }
     const diffMin = Math.max(0, Math.round((effectiveMs - nowMs) / 60000));
-    return diffMin <= 0 ? "teraz" : `za ${diffMin} min`;
+    if (diffMin <= 0) {
+      return "teraz";
+    }
+    if (diffMin < 60) {
+      return `za ${diffMin} min`;
+    }
+    const hours = Math.floor(diffMin / 60);
+    const mins = diffMin % 60;
+    return mins > 0 ? `za ${hours}h ${mins}m` : `za ${hours}h`;
   }
 
   function svgEl(name, attrs = {}) {
@@ -690,6 +698,45 @@
     return getStationEvents(routeKey, mode).filter((train) =>
       isUpcomingInNextHour(train, mode, nowMs)
     );
+  }
+
+  function getStationBoardSelection(doc, routeKey, mode, nowMs) {
+    if (isOperatingDateEnded(doc, nowMs)) {
+      return { events: [], isSameDayFallback: false };
+    }
+    const stationEvents = getStationEvents(routeKey, mode);
+    const nextHour = stationEvents.filter((train) => isUpcomingInNextHour(train, mode, nowMs));
+    if (nextHour.length > 0) {
+      return { events: nextHour, isSameDayFallback: false };
+    }
+
+    const opDate = safeText(doc && doc.operating_date, "");
+    const targetDay = /^\d{4}-\d{2}-\d{2}$/.test(opDate) ? opDate : getWarsawDateIso(nowMs);
+    const sameDayRemaining = [];
+    for (const train of stationEvents) {
+      if (train.rawStatus === "Completed") {
+        continue;
+      }
+      const { effectiveMs, sortMs } = eventTimeInfo(train, mode);
+      if (effectiveMs === null || effectiveMs < nowMs) {
+        continue;
+      }
+      if (getWarsawDateIso(effectiveMs) !== targetDay) {
+        continue;
+      }
+      sameDayRemaining.push({ train, sortMs });
+    }
+    sameDayRemaining.sort((a, b) => {
+      if (a.sortMs !== b.sortMs) {
+        return a.sortMs - b.sortMs;
+      }
+      return a.train.trainNumber.localeCompare(b.train.trainNumber, "pl", { numeric: true });
+    });
+    const fallbackEvents = sameDayRemaining.slice(0, PAGE_STEP).map((entry) => entry.train);
+    return {
+      events: fallbackEvents,
+      isSameDayFallback: fallbackEvents.length > 0,
+    };
   }
 
   /* ---------- Error & stale banners ---------- */
@@ -1185,8 +1232,10 @@
       const routeKey = safeText(route.route_key, "");
       const stationName = safeText(route.station_name, "Stacja");
 
-      const upcomingDeps = getUpcomingStationEvents(doc, routeKey, "departures", nowMs);
-      const upcomingArrs = getUpcomingStationEvents(doc, routeKey, "arrivals", nowMs);
+      const depSel = getStationBoardSelection(doc, routeKey, "departures", nowMs);
+      const arrSel = getStationBoardSelection(doc, routeKey, "arrivals", nowMs);
+      const upcomingDeps = depSel.events;
+      const upcomingArrs = arrSel.events;
       const metric = computeStationDepartureMetric(doc, route);
       const depStatus = classifyDepartureMean(metric.meanDelay, metric.activeCount, threshold);
 
@@ -1218,8 +1267,11 @@
 
       const windowStat = document.createElement("span");
       windowStat.className = "station-card__stat station-card__stat--accent";
+      const windowPrefix = (depSel.isSameDayFallback || arrSel.isSameDayFallback)
+        ? "Najbliższe dziś"
+        : "Najbliższa godzina";
       windowStat.textContent =
-        `Najbliższa godzina: ${upcomingDeps.length} odj. · ${upcomingArrs.length} przyj.`;
+        `${windowPrefix}: ${upcomingDeps.length} odj. · ${upcomingArrs.length} przyj.`;
       statsRow.appendChild(windowStat);
 
       trigger.append(top, statsRow);
@@ -1396,22 +1448,27 @@
     const stationName = safeText(route.station_name, "Stacja");
     const metric = computeStationDepartureMetric(doc, route);
 
-    if (els.stationWindowPill) {
-      els.stationWindowPill.textContent = `Najbliższa godzina: ${windowText}`;
-    }
-
     els.selectedStationName.textContent = stationName;
     els.selectedStationMeta.textContent = metric.activeCount > 0 && metric.meanDelay !== null
       ? `Średnie opóźnienie aktualnych i przyszłych odjazdów: +${metric.meanDelay.toFixed(1)} min (${metric.activeCount} ${pluralizeEvent(metric.activeCount, "departures")})`
       : "Brak aktualnych lub przyszłych odjazdów w bieżącym zrzucie.";
 
-    const departures = getUpcomingStationEvents(doc, state.selectedRouteKey, "departures", nowMs);
-    const arrivals = getUpcomingStationEvents(doc, state.selectedRouteKey, "arrivals", nowMs);
+    const depSel = getStationBoardSelection(doc, state.selectedRouteKey, "departures", nowMs);
+    const arrSel = getStationBoardSelection(doc, state.selectedRouteKey, "arrivals", nowMs);
+    const departures = depSel.events;
+    const arrivals = arrSel.events;
     updateTabButtons(departures.length, arrivals.length);
     updateSortHeaders();
 
     const mode = state.stationTab;
-    const rawEvents = mode === "departures" ? departures : arrivals;
+    const activeSel = mode === "departures" ? depSel : arrSel;
+    const rawEvents = activeSel.events;
+
+    if (els.stationWindowPill) {
+      els.stationWindowPill.textContent = activeSel.isSameDayFallback
+        ? `Brak w najbliższej godz. · najbliższe do końca dnia (${rawEvents.length})`
+        : `Najbliższa godzina: ${windowText}`;
+    }
     const queryNorm = normalizeSearch(state.searchQuery);
 
     const rows = [];
@@ -1456,8 +1513,8 @@
           `zakończonego dnia operacyjnego ${safeText(doc.operating_date)}.`;
       } else if (rawEvents.length === 0) {
         li.textContent =
-          `Brak nadchodzących ${pluralizeEvent(0, mode)} dla stacji ${stationName} ` +
-          `w najbliższej godzinie (${windowText}).`;
+          `Brak pozostałych ${pluralizeEvent(0, mode)} dla stacji ${stationName} ` +
+          `do końca dnia ${safeText(doc.operating_date)}.`;
       } else {
         li.textContent = "Brak połączeń spełniających wybrane filtry.";
       }
