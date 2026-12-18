@@ -306,6 +306,16 @@ code {
   border-color: var(--amber);
 }
 
+.board-control--compact {
+  padding: 0.32rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+.catalog-select-wrap {
+  flex: 1 1 230px;
+  max-width: 310px;
+}
+
 /* ---------- Hero Masthead & Corner Schematic Map ---------- */
 
 .board-hero {
@@ -1609,6 +1619,59 @@ h2 {
   background: var(--bg-inset);
   border: 2px solid var(--border-strong);
   padding: 0.75rem 0.75rem 0.55rem;
+}
+
+.consist-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.consist-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.6rem;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.consist-pill--traction {
+  border-color: var(--blue-border);
+  color: #bae6fd;
+  background: var(--blue-soft);
+}
+
+.consist-pill--zka {
+  border-color: var(--zka-border);
+  color: #fed7aa;
+  background: var(--zka-soft);
+}
+
+.consist-empty {
+  padding: 1.05rem 1.15rem;
+  background: var(--bg-inset);
+  border: 2px dashed var(--border-strong);
+}
+
+.consist-empty__title {
+  margin: 0 0 0.35rem;
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.consist-empty__text {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  line-height: 1.5;
 }
 
 .consist-viewport {

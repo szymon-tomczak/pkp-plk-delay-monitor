@@ -213,7 +213,7 @@
           </label>
         </div>
 
-        <div class="board-toolbar__featured" aria-label="Szybki podgląd pociągów na trasie Kraków–Krosno–Zagórz">
+        <div class="board-toolbar__featured" aria-label="Szybki podgląd zestawień z katalogu (Tarnów)">
           <span class="featured-label">Kierunek Kraków–Krosno (ZKA):</span>
           <button
             id="quick-wetlina-btn"
@@ -231,6 +231,12 @@
           >
             Szczegóły: IC Bieszczady
           </button>
+          <label class="catalog-select-wrap" for="catalog-preview-select">
+            <span class="sr-only">Podgląd orientacyjnego składu z katalogu stacji Tarnów</span>
+            <select id="catalog-preview-select" class="board-control board-control--compact">
+              <option value="">Katalog składów (Tarnów: 28 pociągów)…</option>
+            </select>
+          </label>
         </div>
       </div>
 
@@ -356,15 +362,22 @@
             </div>
           </div>
 
-          <div class="consist-stage">
+          <div id="modal-consist-summary" class="consist-summary" hidden></div>
+
+          <div id="modal-consist-empty" class="consist-empty" hidden>
+            <p class="consist-empty__title">Brak zdefiniowanego zestawienia składu w katalogu</p>
+            <p id="modal-consist-empty-text" class="consist-empty__text"></p>
+          </div>
+
+          <div id="consist-stage" class="consist-stage">
             <div id="consist-svg-wrap" class="consist-viewport" tabindex="0" aria-label="Schemat składu pociągu na torze"></div>
-            <p class="consist-scroll-hint">Przewiń poziomo, aby zobaczyć wszystkie wagony i ewentualny odcinek ZKA →</p>
+            <p class="consist-scroll-hint">Przewiń poziomo, aby zobaczyć wszystkie wagony/człony oraz ewentualny odcinek ZKA →</p>
           </div>
 
           <div id="consist-legend" class="consist-legend" aria-label="Legenda udogodnień w wagonach"></div>
 
           <p id="modal-consist-disclaimer" class="consist-disclaimer">
-            Uwaga: zestawienie składu (lokomotywa/jednostka, układ klas i udogodnienia) ma charakter orientacyjny. Rzeczywista konfiguracja zależy od bieżącej dyspozycji przewoźnika. Dane o opóźnieniu i statusie pochodzą z monitora PKP PLK.
+            Uwaga: zestawienie składu (typ trakcji, liczba i kolejność wagonów oraz udogodnienia) ma charakter orientacyjny/szablonowy i nie pochodzi z bieżącego komunikatu przewoźnika. Dane o statusie i opóźnieniu pochodzą z monitora PKP PLK.
           </p>
         </section>
       </div>
