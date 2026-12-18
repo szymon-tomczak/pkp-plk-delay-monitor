@@ -426,11 +426,39 @@
     return norm.includes("krosno") || norm.includes("jaslo");
   }
 
+  function formatTrainDisplayNumber(trainNumber, carrierCode) {
+    const num = safeText(trainNumber, "");
+    const carrier = safeText(carrierCode, "");
+    if (!num || !carrier) {
+      return num;
+    }
+    const prefix = `${carrier.toUpperCase()} `;
+    if (num.toUpperCase().startsWith(prefix)) {
+      const stripped = num.slice(prefix.length).trim();
+      if (stripped.length > 0) {
+        return stripped;
+      }
+    }
+    return num;
+  }
+
+  function cleanTrainDisplayName(rawName) {
+    const full = safeText(rawName, "");
+    if (!full) {
+      return { display: "", raw: "" };
+    }
+    const cleaned = full.replace(/\s*\([A-Z]{1,3}\d{1,3}\)\s*$/i, "").trim();
+    return {
+      display: cleaned || full,
+      raw: full,
+    };
+  }
+
   function buildTrains(doc) {
     if (!Array.isArray(doc.trains)) {
       return [];
     }
-    return doc.trains.map((train, idx) => ({
+    const mapped = doc.trains.map((train, idx) => ({
       key: safeText(train.course_id, `course-${idx}`),
       routeKey: safeText(train.route_key, ""),
       stationName: safeText(train.station_name, "Stacja nieznana"),
@@ -451,6 +479,44 @@
       snapshotsCount: intOr(train.snapshots_count, 1),
       lastRecordedAt: safeText(train.last_recorded_at, ""),
     }));
+
+    // Defensively deduplicate identical train runs at the same station and planned time
+    const deduped = [];
+    const byRun = new Map();
+    for (const item of mapped) {
+      const hasPlanned = Boolean(item.plannedArrival || item.plannedDeparture);
+      const normNum = item.trainNumber.trim().toUpperCase();
+      if (!hasPlanned || !normNum) {
+        deduped.push(item);
+        continue;
+      }
+      const runKey = `${item.routeKey}|${normNum}|${item.plannedArrival}|${item.plannedDeparture}`;
+      const existingIdx = byRun.get(runKey);
+      if (existingIdx === undefined) {
+        byRun.set(runKey, deduped.length);
+        deduped.push(item);
+        continue;
+      }
+      const existing = deduped[existingIdx];
+      const existingMs = parseIsoMs(existing.lastRecordedAt) ?? -1;
+      const itemMs = parseIsoMs(item.lastRecordedAt) ?? -1;
+      if (itemMs >= existingMs) {
+        deduped[existingIdx] = {
+          ...item,
+          snapshotsCount: existing.snapshotsCount + item.snapshotsCount,
+          originStation: item.originStation || existing.originStation,
+          destinationStation: item.destinationStation || existing.destinationStation,
+        };
+      } else {
+        deduped[existingIdx] = {
+          ...existing,
+          snapshotsCount: existing.snapshotsCount + item.snapshotsCount,
+          originStation: existing.originStation || item.originStation,
+          destinationStation: existing.destinationStation || item.destinationStation,
+        };
+      }
+    }
+    return deduped;
   }
 
   function getOnTimeThreshold(doc) {
@@ -786,7 +852,11 @@
     if (cancelled === null) {
       els.netCancelled.textContent = "—";
     } else if (partial !== null && partial > 0) {
-      els.netCancelled.textContent = `${fmtInt(cancelled)} (${fmtInt(partial)} częśc.)`;
+      const mainText = document.createTextNode(fmtInt(cancelled));
+      const subEl = document.createElement("span");
+      subEl.className = "network-stat__sub";
+      subEl.textContent = `w tym ${fmtInt(partial)} częśc.`;
+      els.netCancelled.replaceChildren(mainText, subEl);
     } else {
       els.netCancelled.textContent = fmtInt(cancelled);
     }
@@ -966,7 +1036,7 @@
       } else if (metric.activeCount > 0 && metric.meanDelay !== null) {
         title.textContent =
           `${node.stationName}: średnie opóźnienie aktualnych i przyszłych odjazdów ` +
-          `+${metric.meanDelay.toFixed(1)} min (${metric.activeCount} odjazdów)`;
+          `+${metric.meanDelay.toFixed(1)} min (${metric.activeCount} ${pluralizeEvent(metric.activeCount, "departures")})`;
       } else {
         title.textContent = `${node.stationName}: brak aktualnych lub przyszłych odjazdów w zrzucie`;
       }
@@ -1022,6 +1092,19 @@
     }
   }
 
+  function resetStationFilters() {
+    state.problemOnly = false;
+    state.searchQuery = "";
+    state.sortBy = "time";
+    state.sortDir = "asc";
+    if (els.problemOnly) {
+      els.problemOnly.checked = false;
+    }
+    if (els.trainSearch) {
+      els.trainSearch.value = "";
+    }
+  }
+
   function openStationView(routeKey, tab = "departures", { updateHistory = true, scrollTop = true } = {}) {
     const normalizedTab = tab === "arrivals" ? "arrivals" : "departures";
     const stationChanged = state.selectedRouteKey !== routeKey;
@@ -1030,14 +1113,7 @@
     state.visibleLimit = PAGE_STEP;
     state.pendingFocusIndex = null;
     if (stationChanged) {
-      state.problemOnly = false;
-      state.searchQuery = "";
-      if (els.problemOnly) {
-        els.problemOnly.checked = false;
-      }
-      if (els.trainSearch) {
-        els.trainSearch.value = "";
-      }
+      resetStationFilters();
     }
     if (updateHistory) {
       writeUrlSelection(routeKey, normalizedTab);
@@ -1052,6 +1128,7 @@
     state.selectedRouteKey = "";
     state.visibleLimit = PAGE_STEP;
     state.pendingFocusIndex = null;
+    resetStationFilters();
     if (updateHistory) {
       writeUrlSelection("", "departures");
     }
@@ -1299,7 +1376,7 @@
 
     els.selectedStationName.textContent = stationName;
     els.selectedStationMeta.textContent = metric.activeCount > 0 && metric.meanDelay !== null
-      ? `Średnie opóźnienie aktualnych i przyszłych odjazdów: +${metric.meanDelay.toFixed(1)} min (${metric.activeCount} odjazdów)`
+      ? `Średnie opóźnienie aktualnych i przyszłych odjazdów: +${metric.meanDelay.toFixed(1)} min (${metric.activeCount} ${pluralizeEvent(metric.activeCount, "departures")})`
       : "Brak aktualnych lub przyszłych odjazdów w bieżącym zrzucie.";
 
     const departures = getUpcomingStationEvents(doc, state.selectedRouteKey, "departures", nowMs);
@@ -1458,14 +1535,18 @@
         numEl.textContent = "Numer pociągu niedostępny";
       } else {
         numEl.className = "board-row__number";
-        numEl.textContent = train.trainNumber;
+        numEl.textContent = formatTrainDisplayNumber(train.trainNumber, train.carrierCode);
       }
       trainLine.appendChild(numEl);
 
       if (train.trainName) {
+        const cleanedName = cleanTrainDisplayName(train.trainName);
         const nameEl = document.createElement("span");
         nameEl.className = "board-row__name";
-        nameEl.textContent = `„${train.trainName}”`;
+        nameEl.textContent = `„${cleanedName.display}”`;
+        if (cleanedName.raw !== cleanedName.display) {
+          nameEl.title = cleanedName.raw;
+        }
         trainLine.appendChild(nameEl);
       }
       colTrain.appendChild(trainLine);
