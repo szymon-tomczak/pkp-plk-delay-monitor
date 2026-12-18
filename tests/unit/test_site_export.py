@@ -269,6 +269,138 @@ def test_exports_more_than_250_unique_courses_without_truncation(db: SqliteStora
     assert len(doc["trains"]) == 300
 
 
+def test_scheduled_courses_not_counted_as_punctual_and_departure_mean_is_computed(
+    db: SqliteStorage,
+) -> None:
+    now = datetime(2026, 12, 17, 9, 0, 0, tzinfo=UTC)
+    snaps = [
+        # 1. Running, departing in future (+12 min) -> included in active departures & delayed KPI
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="IC 101",
+            station_id="100",
+            station_name="Stacja A",
+            operating_date=DAY,
+            schedule_id="S1",
+            order_id="1",
+            data_version="v1",
+            train_status=TrainStatus.RUNNING,
+            planned_arrival="2026-12-17T09:05:00Z",
+            actual_arrival="2026-12-17T09:15:00Z",
+            arrival_delay_minutes=10,
+            planned_departure="2026-12-17T09:10:00Z",
+            actual_departure="2026-12-17T09:22:00Z",
+            departure_delay_minutes=12,
+            effective_delay_minutes=12,
+            recorded_at="2026-12-17T08:55:00Z",
+        ),
+        # 2. Scheduled future departure (+0m) -> excluded from punctual KPI, in active dep mean
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="IC 102",
+            station_id="100",
+            station_name="Stacja A",
+            operating_date=DAY,
+            schedule_id="S1",
+            order_id="2",
+            data_version="v1",
+            train_status=TrainStatus.SCHEDULED,
+            planned_arrival=None,
+            actual_arrival=None,
+            arrival_delay_minutes=0,
+            planned_departure="2026-12-17T10:30:00Z",
+            actual_departure=None,
+            departure_delay_minutes=0,
+            effective_delay_minutes=0,
+            recorded_at="2026-12-17T08:55:00Z",
+        ),
+        # 3. Running, already departed 2h ago (+3m) -> punctual KPI, excluded from active dep
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="IC 103",
+            station_id="100",
+            station_name="Stacja A",
+            operating_date=DAY,
+            schedule_id="S1",
+            order_id="3",
+            data_version="v1",
+            train_status=TrainStatus.RUNNING,
+            planned_arrival="2026-12-17T06:55:00Z",
+            actual_arrival="2026-12-17T06:58:00Z",
+            arrival_delay_minutes=3,
+            planned_departure="2026-12-17T07:00:00Z",
+            actual_departure="2026-12-17T07:03:00Z",
+            departure_delay_minutes=3,
+            effective_delay_minutes=3,
+            recorded_at="2026-12-17T08:55:00Z",
+        ),
+        # 4. Terminating arrival-only train (+20 min) -> delayed KPI, excluded from departures
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="IC 104",
+            station_id="100",
+            station_name="Stacja A",
+            operating_date=DAY,
+            schedule_id="S1",
+            order_id="4",
+            data_version="v1",
+            train_status=TrainStatus.RUNNING,
+            planned_arrival="2026-12-17T09:15:00Z",
+            actual_arrival="2026-12-17T09:35:00Z",
+            arrival_delay_minutes=20,
+            planned_departure=None,
+            actual_departure=None,
+            departure_delay_minutes=0,
+            effective_delay_minutes=20,
+            recorded_at="2026-12-17T08:55:00Z",
+        ),
+        # 5. Cancelled future departure -> cancelled KPI, excluded from active dep mean
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="IC 105",
+            station_id="100",
+            station_name="Stacja A",
+            operating_date=DAY,
+            schedule_id="S1",
+            order_id="5",
+            data_version="v1",
+            train_status=TrainStatus.CANCELLED,
+            planned_departure="2026-12-17T11:00:00Z",
+            departure_delay_minutes=0,
+            effective_delay_minutes=0,
+            recorded_at="2026-12-17T08:55:00Z",
+        ),
+    ]
+    for s in snaps:
+        db.upsert_snapshot(s)
+
+    doc = _build(db, now_utc=now)
+    summary = doc["summary"]
+    assert summary["unique_courses"] == 5
+    assert summary["scheduled_courses"] == 1
+    assert summary["punctual_courses"] == 1  # IC 103 only (IC 102 Scheduled excluded!)
+    assert summary["delayed_courses"] == 2  # IC 101, IC 104
+    assert summary["cancelled_courses"] == 1  # IC 105
+    # 1 punctual out of 4 evaluated (punctual + delayed + cancelled)
+    assert summary["punctuality_percent"] == 25.0
+
+    route_a = next(r for r in doc["routes"] if r["route_key"] == "R-A")
+    assert route_a["arrivals_count"] == 3  # IC 101, 103, 104
+    assert route_a["departures_count"] == 4  # IC 101, 102, 103, 105
+    assert route_a["active_departures_count"] == 2  # IC 101 (+12) and IC 102 (+0)
+    assert route_a["active_departures_mean_delay_minutes"] == 6.0
+
+    by_num = {t["train_number"]: t for t in doc["trains"]}
+    assert by_num["IC 101"]["planned_departure"] == "2026-12-17T09:10:00Z"
+    assert by_num["IC 101"]["actual_departure"] == "2026-12-17T09:22:00Z"
+    assert by_num["IC 101"]["departure_delay_minutes"] == 12
+    assert by_num["IC 101"]["arrival_delay_minutes"] == 10
+    assert by_num["IC 102"]["planned_arrival"] is None
+    assert by_num["IC 102"]["arrival_delay_minutes"] is None
+    assert by_num["IC 104"]["planned_departure"] is None
+    assert by_num["IC 104"]["departure_delay_minutes"] is None
+
+
 def test_history_window_ordering_and_missing_days(db: SqliteStorage) -> None:
     # Inside 7-day window: Dec 11..17. Dec 10 is outside. Dec 13-15 have no data.
     for day, delay in (("2026-12-10", 40), ("2026-12-11", 2), ("2026-12-12", 10), (DAY, 1)):

@@ -40,11 +40,11 @@
         <p class="board-kicker">TABLICA MONITORA KOLEJOWEGO · PUBLIKACJA DZIENNA</p>
         <h1 class="board-title">Monitor opóźnień kolejowych</h1>
 
-        <div class="scope-box" aria-label="Monitorowany rejon i przewoźnicy">
+        <div class="scope-box" aria-label="Monitorowany rejon">
           <div class="scope-box__row">
             <span class="scope-box__label">MONITOROWANY REJON</span>
             <p id="monitored-scope" class="scope-box__text">
-              Małopolska, Podkarpacie (w tym kierunek Kraków–Krosno z odcinkiem ZKA do Zagórza) oraz węzeł Warszawa Zachodnia — wszyscy przewoźnicy: IC, REGIO, KMŁ i inni.
+              Małopolska, Podkarpacie (w tym kierunek Kraków–Krosno z odcinkiem ZKA do Zagórza) oraz węzeł Warszawa Zachodnia.
             </p>
           </div>
           <div class="scope-box__tags">
@@ -53,13 +53,6 @@
             <span class="corridor-tag">Rzeszów Główny</span>
             <span class="corridor-tag">Warszawa Zachodnia</span>
           </div>
-          <div class="scope-box__carriers" aria-label="Monitorowani przewoźnicy">
-            <span class="scope-box__carriers-label">Przewoźnicy w monitorze:</span>
-            <span class="carrier-badge carrier-badge--ic">IC</span>
-            <span class="carrier-badge carrier-badge--pr">PR / REGIO</span>
-            <span class="carrier-badge carrier-badge--kml">KMŁ</span>
-            <span class="carrier-badge carrier-badge--reg">KM / SKM / inni</span>
-          </div>
         </div>
       </div>
 
@@ -67,21 +60,19 @@
         <div class="corner-map-card__head">
           <div>
             <span class="corner-map-card__kicker">SCHEMAT SIECI</span>
-            <h2 id="map-heading" class="corner-map-card__title">Monitorowane węzły i aktywność</h2>
+            <h2 id="map-heading" class="corner-map-card__title">Średnie opóźnienie odjazdów</h2>
           </div>
-          <button id="map-reset-btn" class="btn btn--ghost btn--xs" type="button" hidden>
-            Wszystkie stacje
-          </button>
         </div>
         <div id="network-map" class="corner-map-card__canvas" aria-live="polite"></div>
         <div class="corner-map-card__legend" aria-label="Legenda mapy">
-          <span class="map-legend-item"><span class="map-dot map-dot--good"></span>W normie (≤5 min)</span>
-          <span class="map-legend-item"><span class="map-dot map-dot--warn"></span>Opóźnione (6–14 min)</span>
-          <span class="map-legend-item"><span class="map-dot map-dot--bad"></span>Odwołane / ≥15 min</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--good"></span>Śr. ≤5 min</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--warn"></span>Śr. 5–15 min</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--bad"></span>Śr. ≥15 min</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--muted"></span>Brak odjazdów</span>
           <span class="map-legend-item"><span class="map-dot map-dot--zka"></span>Odcinek ZKA</span>
         </div>
         <p id="map-caption" class="corner-map-card__caption">
-          Pozycje orientacyjne na podstawie ostatnich zapisów na stacjach pomiarowych. Kliknij węzeł, aby filtrować tablicę.
+          Kolor węzła oznacza średnie opóźnienie aktualnych i przyszłych odjazdów z danej stacji.
         </p>
       </aside>
     </div>
@@ -166,103 +157,99 @@
     <section aria-labelledby="board-heading" class="board-panel board-panel--departures section">
       <div class="board-panel__head">
         <div>
-          <span class="panel-kicker">TABLICA KURSÓW · WSZYSCY PRZEWOŹNICY</span>
-          <h2 id="board-heading">Obserwowane pociągi na monitorowanych stacjach</h2>
+          <span class="panel-kicker">TABLICE STACYJNE · PRZYJAZDY I ODJAZDY</span>
+          <h2 id="board-heading">Monitorowane stacje</h2>
           <p class="board-panel__sub">
-            Kliknij „Szczegóły” przy dowolnym kursie, aby sprawdzić dane z dnia oraz orientacyjne zestawienie składu na torze.
+            Wybierz stację poniżej, aby otworzyć tablicę odjazdów i przyjazdów z planowymi oraz rzeczywistymi godzinami.
           </p>
         </div>
-        <div class="board-panel__head-right">
-          <span id="routes-count" class="board-tag">0 kursów</span>
-        </div>
       </div>
 
-      <div id="stations-summary" class="stations-strip" role="group" aria-label="Filtruj według stacji"></div>
+      <div id="stations-grid" class="stations-grid" role="group" aria-label="Wybierz monitorowaną stację"></div>
 
-      <div class="board-toolbar">
-        <div class="board-toolbar__filters">
-          <label class="filter-toggle" for="routes-problem-only">
-            <input id="routes-problem-only" class="filter-toggle__input" type="checkbox">
-            <span class="filter-toggle__box" aria-hidden="true"></span>
-            <span class="filter-toggle__label">Tylko opóźnione lub odwołane</span>
-          </label>
+      <div id="station-placeholder" class="station-placeholder">
+        Kliknij wybraną stację powyżej, aby wyświetlić jej odjazdy i przyjazdy.
+      </div>
 
-          <label class="toolbar-field" for="station-filter-select">
-            <span class="sr-only">Filtruj według stacji</span>
-            <select id="station-filter-select" class="board-control" aria-label="Filtruj według stacji">
-              <option value="">Wszystkie stacje</option>
-            </select>
-          </label>
-
-          <label class="toolbar-field" for="carrier-filter-select">
-            <span class="sr-only">Filtruj według przewoźnika</span>
-            <select id="carrier-filter-select" class="board-control" aria-label="Filtruj według przewoźnika">
-              <option value="">Wszyscy przewoźnicy</option>
-            </select>
-          </label>
-
-          <label class="toolbar-field toolbar-field--search" for="train-search-input">
-            <span class="sr-only">Szukaj pociągu po numerze lub nazwie</span>
-            <input
-              id="train-search-input"
-              class="board-control"
-              type="search"
-              placeholder="Szukaj: nr pociągu, nazwa, stacja…"
-              autocomplete="off"
-            >
-          </label>
+      <div id="station-board-panel" class="station-board" hidden>
+        <div class="station-board__head">
+          <div>
+            <span class="panel-kicker">WYBRANA STACJA</span>
+            <h3 id="selected-station-name" class="station-board__title">—</h3>
+            <p id="selected-station-meta" class="station-board__meta">—</p>
+          </div>
+          <div class="station-board__actions">
+            <div class="board-tabs" role="tablist" aria-label="Widok tablicy stacyjnej">
+              <button
+                id="tab-departures"
+                class="board-tab board-tab--active"
+                type="button"
+                role="tab"
+                aria-selected="true"
+                data-tab="departures"
+              >
+                Odjazdy (<span id="tab-departures-count">0</span>)
+              </button>
+              <button
+                id="tab-arrivals"
+                class="board-tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                data-tab="arrivals"
+              >
+                Przyjazdy (<span id="tab-arrivals-count">0</span>)
+              </button>
+            </div>
+            <button id="station-close-btn" class="btn btn--ghost btn--sm" type="button">
+              Zamknij
+            </button>
+          </div>
         </div>
 
-        <div class="board-toolbar__featured" aria-label="Szybki podgląd zestawień z katalogu (Tarnów)">
-          <span id="featured-corridor-label" class="featured-label" hidden>W trasie (Kraków–Krosno ZKA):</span>
-          <button
-            id="quick-wetlina-btn"
-            class="btn btn--accent-outline btn--sm"
-            type="button"
-            data-featured-train="wetlina"
-            hidden
-          >
-            Szczegóły: IC Wetlina
+        <div class="board-toolbar">
+          <div class="board-toolbar__filters">
+            <label class="filter-toggle" for="routes-problem-only">
+              <input id="routes-problem-only" class="filter-toggle__input" type="checkbox">
+              <span class="filter-toggle__box" aria-hidden="true"></span>
+              <span class="filter-toggle__label">Tylko opóźnione lub odwołane</span>
+            </label>
+
+            <label class="filter-toggle" for="hide-scheduled-only">
+              <input id="hide-scheduled-only" class="filter-toggle__input" type="checkbox">
+              <span class="filter-toggle__box" aria-hidden="true"></span>
+              <span class="filter-toggle__label">Ukryj nierozpoczęte (planowane)</span>
+            </label>
+
+            <label class="toolbar-field toolbar-field--search" for="train-search-input">
+              <span class="sr-only">Szukaj pociągu po numerze lub nazwie</span>
+              <input
+                id="train-search-input"
+                class="board-control"
+                type="search"
+                placeholder="Szukaj: nr pociągu lub nazwa…"
+                autocomplete="off"
+              >
+            </label>
+
+            <span id="routes-count" class="board-tag">0 połączeń</span>
+          </div>
+        </div>
+
+        <div class="board-table-head">
+          <button type="button" class="sort-btn sort-btn--active" data-sort="time" data-label="Godzina" aria-pressed="true">
+            <span id="time-col-label">GODZINA ODJAZDU</span><span class="sort-btn__dir" aria-hidden="true">▲</span>
           </button>
-          <button
-            id="quick-bieszczady-btn"
-            class="btn btn--accent-outline btn--sm"
-            type="button"
-            data-featured-train="bieszczady"
-            hidden
-          >
-            Szczegóły: IC Bieszczady
+          <button type="button" class="sort-btn" data-sort="train" data-label="Pociąg lub nazwa" aria-pressed="false">
+            <span>POCIĄG / NAZWA</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
           </button>
-          <label class="catalog-select-wrap" for="catalog-preview-select">
-            <span class="sr-only">Podgląd orientacyjnego składu z katalogu stacji Tarnów</span>
-            <select
-              id="catalog-preview-select"
-              class="board-control board-control--compact"
-              aria-label="Podgląd orientacyjnego składu z katalogu stacji Tarnów"
-            >
-              <option value="">Katalog składów (Tarnów: 28 pociągów)…</option>
-            </select>
-          </label>
+          <button type="button" class="sort-btn" data-sort="status" data-label="Status i opóźnienie" aria-pressed="false">
+            <span>STATUS I OPÓŹNIENIE</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
+          </button>
         </div>
-      </div>
 
-      <div class="board-table-head">
-        <button type="button" class="sort-btn" data-sort="carrier" data-label="Przewoźnik" aria-pressed="false">
-          <span>PRZEWOŹNIK</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
-        </button>
-        <button type="button" class="sort-btn" data-sort="train" data-label="Pociąg lub nazwa" aria-pressed="false">
-          <span>POCIĄG / NAZWA</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
-        </button>
-        <button type="button" class="sort-btn" data-sort="station" data-label="Stacja pomiaru" aria-pressed="false">
-          <span>STACJA POMIARU</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
-        </button>
-        <button type="button" class="sort-btn sort-btn--active" data-sort="status" data-label="Status i opóźnienie" aria-pressed="true">
-          <span>STATUS I OPÓŹNIENIE</span><span class="sort-btn__dir" aria-hidden="true">▼</span>
-        </button>
-        <span class="board-table-head__right">SZCZEGÓŁY</span>
+        <ul id="routes-list" class="board-list" aria-live="polite"></ul>
       </div>
-
-      <ul id="routes-list" class="board-list" aria-live="polite"></ul>
     </section>
 
     <section aria-labelledby="trend-heading" class="board-panel section">
@@ -314,8 +301,7 @@
           PKP Polskie Linie Kolejowe S.A. (PKP PLK) ani żadną spółką z grupy PKP. Strona nie jest
           oficjalnym systemem informacji pasażerskiej. Szczegółowe dane opóźnień obejmują monitorowane
           stacje (Małopolska, Podkarpacie — w tym kierunek Kraków–Krosno z odcinkiem ZKA do Zagórza —
-          oraz Warszawa Zachodnia, wszyscy przewoźnicy), sekcja krajowa prezentuje zbiorcze liczniki
-          dla całej sieci, a graficzne zestawienia składów mają charakter wyłącznie orientacyjny.
+          oraz Warszawa Zachodnia), a sekcja krajowa prezentuje zbiorcze liczniki dla całej sieci.
         </p>
       </div>
       <div class="page-footer__meta">
@@ -324,78 +310,5 @@
       </div>
     </div>
   </footer>
-
-  <div
-    id="details-modal"
-    class="modal-backdrop"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="modal-train-title"
-    hidden
-  >
-    <div class="modal-panel">
-      <div class="modal-header">
-        <div class="modal-header__main">
-          <div class="modal-header__badges">
-            <span id="modal-carriers" class="carrier-badges"></span>
-            <span id="modal-status-tag" class="status-tag status-tag--muted">—</span>
-            <span id="modal-source-tag" class="board-tag board-tag--subtle" hidden></span>
-          </div>
-          <h2 id="modal-train-title" class="modal-title">—</h2>
-          <p id="modal-train-subtitle" class="modal-subtitle">—</p>
-        </div>
-        <button id="modal-close-btn" class="btn btn--board modal-close-btn" type="button" aria-label="Zamknij szczegóły kursu">
-          ✕ Zamknij
-        </button>
-      </div>
-
-      <div class="modal-body">
-        <div id="modal-reference-banner" class="alert alert--info" hidden></div>
-
-        <section class="modal-section" aria-labelledby="modal-facts-heading">
-          <h3 id="modal-facts-heading" class="modal-section__title">Dane kursu z dnia operacyjnego</h3>
-          <dl id="modal-facts-grid" class="facts-grid"></dl>
-        </section>
-
-        <section class="modal-section" aria-labelledby="modal-consist-heading">
-          <div class="modal-consist-head">
-            <div>
-              <h3 id="modal-consist-heading" class="modal-section__title">Graficzne zestawienie składu na torze</h3>
-              <p id="modal-consist-meta" class="modal-consist-meta">—</p>
-            </div>
-            <span id="modal-consist-type" class="board-tag">—</span>
-          </div>
-
-          <div id="modal-zka-notice" class="zka-banner" hidden>
-            <span class="zka-banner__badge">ZKA</span>
-            <div class="zka-banner__content">
-              <strong id="modal-zka-title" class="zka-banner__title">Odcinek ZKA: Krosno → Zagórz</strong>
-              <p id="modal-zka-desc" class="zka-banner__text">
-                Na odcinku Krosno – Zagórz na wybranej relacji może obowiązywać Zastępcza Komunikacja Autobusowa (ZKA).
-              </p>
-            </div>
-          </div>
-
-          <div id="modal-consist-summary" class="consist-summary" hidden></div>
-
-          <div id="modal-consist-empty" class="consist-empty" hidden>
-            <p class="consist-empty__title">Brak zdefiniowanego zestawienia składu w katalogu</p>
-            <p id="modal-consist-empty-text" class="consist-empty__text"></p>
-          </div>
-
-          <div id="consist-stage" class="consist-stage">
-            <div id="consist-svg-wrap" class="consist-viewport" tabindex="0" aria-label="Schemat składu pociągu na torze"></div>
-            <p class="consist-scroll-hint">Przewiń poziomo, aby zobaczyć wszystkie wagony/człony oraz ewentualny odcinek ZKA →</p>
-          </div>
-
-          <div id="consist-legend" class="consist-legend" aria-label="Legenda udogodnień w wagonach"></div>
-
-          <p id="modal-consist-disclaimer" class="consist-disclaimer">
-            Uwaga: zestawienie składu (typ trakcji, liczba i kolejność wagonów oraz udogodnienia) ma charakter orientacyjny/szablonowy i nie pochodzi z bieżącego komunikatu przewoźnika. Dane o statusie i opóźnieniu pochodzą z monitora PKP PLK.
-          </p>
-        </section>
-      </div>
-    </div>
-  </div>
 </body>
 </html>

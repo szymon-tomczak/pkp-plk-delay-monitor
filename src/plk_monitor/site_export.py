@@ -40,6 +40,9 @@ MONITORED_SCOPE_DESCRIPTION = (
 )
 
 _CANCELLED = "Cancelled"
+_SCHEDULED = "Scheduled"
+_COMPLETED = "Completed"
+_ACTIVE_DEPARTURE_GRACE_MINUTES = 5
 
 
 class SiteExportError(RuntimeError):
@@ -71,6 +74,7 @@ class Aggregate(BaseModel):
     punctual_courses: int = Field(ge=0)
     delayed_courses: int = Field(ge=0)
     cancelled_courses: int = Field(ge=0)
+    scheduled_courses: int = Field(default=0, ge=0)
     punctuality_percent: float | None
     mean_delay_minutes: float | None
     max_delay_minutes: int | None
@@ -88,6 +92,10 @@ class RouteStats(Aggregate):
     last_recorded_at: str | None
     carriers: list[str] = Field(default_factory=list)
     sample_trains: list[str] = Field(default_factory=list)
+    arrivals_count: int = Field(default=0, ge=0)
+    departures_count: int = Field(default=0, ge=0)
+    active_departures_count: int = Field(default=0, ge=0)
+    active_departures_mean_delay_minutes: float | None = None
 
 
 class TrainCourseStats(BaseModel):
@@ -103,6 +111,12 @@ class TrainCourseStats(BaseModel):
     carrier_code: str | None = None
     status: str
     delay_minutes: int | None
+    planned_arrival: str | None = None
+    actual_arrival: str | None = None
+    arrival_delay_minutes: int | None = None
+    planned_departure: str | None = None
+    actual_departure: str | None = None
+    departure_delay_minutes: int | None = None
     is_delayed: bool
     is_cancelled: bool
     snapshots_count: int = Field(ge=1)
@@ -161,6 +175,12 @@ class _SnapshotRow:
     status: str
     delay_minutes: int
     recorded_at: str
+    planned_arrival: str | None = None
+    actual_arrival: str | None = None
+    arrival_delay_minutes: int = 0
+    planned_departure: str | None = None
+    actual_departure: str | None = None
+    departure_delay_minutes: int = 0
 
     @property
     def course_key(self) -> tuple[str, str, str, str]:
@@ -171,17 +191,64 @@ class _SnapshotRow:
         return (self.recorded_at, self.row_id)
 
 
+def _parse_utc_iso(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
 def _collapse_courses(
     rows: Sequence[_SnapshotRow],
 ) -> tuple[dict[tuple[str, str, str, str], _SnapshotRow], dict[tuple[str, str, str, str], int]]:
     latest: dict[tuple[str, str, str, str], _SnapshotRow] = {}
     counts: dict[tuple[str, str, str, str], int] = {}
+    planned_arrivals: dict[tuple[str, str, str, str], str] = {}
+    planned_departures: dict[tuple[str, str, str, str], str] = {}
     for row in rows:
         key = row.course_key
         counts[key] = counts.get(key, 0) + 1
+        if row.planned_arrival:
+            planned_arrivals[key] = row.planned_arrival
+        if row.planned_departure:
+            planned_departures[key] = row.planned_departure
         current = latest.get(key)
         if current is None or row.recency > current.recency:
             latest[key] = row
+    for key, course in list(latest.items()):
+        pa = course.planned_arrival or planned_arrivals.get(key)
+        pd = course.planned_departure or planned_departures.get(key)
+        if pa != course.planned_arrival or pd != course.planned_departure:
+            latest[key] = _SnapshotRow(
+                row_id=course.row_id,
+                route_key=course.route_key,
+                station_name=course.station_name,
+                operating_date=course.operating_date,
+                schedule_id=course.schedule_id,
+                order_id=course.order_id,
+                train_number=course.train_number,
+                train_name=course.train_name,
+                carrier_code=course.carrier_code,
+                status=course.status,
+                delay_minutes=course.delay_minutes,
+                recorded_at=course.recorded_at,
+                planned_arrival=pa,
+                actual_arrival=course.actual_arrival,
+                arrival_delay_minutes=course.arrival_delay_minutes,
+                planned_departure=pd,
+                actual_departure=course.actual_departure,
+                departure_delay_minutes=course.departure_delay_minutes,
+            )
     return latest, counts
 
 
@@ -189,11 +256,14 @@ def _aggregate(rows: Sequence[_SnapshotRow], threshold: int) -> Aggregate:
     """Collapse snapshot rows into unique courses (latest snapshot wins) and aggregate them."""
     latest, _ = _collapse_courses(rows)
 
-    punctual = delayed = cancelled = 0
+    punctual = delayed = cancelled = scheduled = 0
     delays: list[int] = []
     for course in latest.values():
         if course.status == _CANCELLED:
             cancelled += 1
+            continue
+        if course.status == _SCHEDULED:
+            scheduled += 1
             continue
         delay = max(0, course.delay_minutes)  # early arrivals do not offset real delays
         delays.append(delay)
@@ -203,16 +273,53 @@ def _aggregate(rows: Sequence[_SnapshotRow], threshold: int) -> Aggregate:
             delayed += 1
 
     unique = len(latest)
+    evaluated = punctual + delayed + cancelled
     return Aggregate(
         unique_courses=unique,
         punctual_courses=punctual,
         delayed_courses=delayed,
         cancelled_courses=cancelled,
-        punctuality_percent=round(punctual / unique * 100.0, 1) if unique else None,
+        scheduled_courses=scheduled,
+        punctuality_percent=round(punctual / evaluated * 100.0, 1) if evaluated else None,
         mean_delay_minutes=round(sum(delays) / len(delays), 2) if delays else None,
         max_delay_minutes=max(delays) if delays else None,
         total_snapshots=len(rows),
     )
+
+
+def _route_departure_stats(
+    latest_courses: Sequence[_SnapshotRow],
+    now_utc: datetime,
+) -> tuple[int, int, int, float | None]:
+    """Compute arrivals/departures counts and mean delay of current & future departures."""
+    arrivals_count = 0
+    departures_count = 0
+    active_dep_delays: list[int] = []
+    cutoff = now_utc - timedelta(minutes=_ACTIVE_DEPARTURE_GRACE_MINUTES)
+
+    for course in latest_courses:
+        has_arrival = bool(course.planned_arrival or course.actual_arrival)
+        has_departure = bool(course.planned_departure or course.actual_departure)
+        if has_arrival:
+            arrivals_count += 1
+        if has_departure:
+            departures_count += 1
+        if not has_departure or course.status in (_CANCELLED, _COMPLETED):
+            continue
+
+        dep_delay = max(0, course.departure_delay_minutes)
+        actual_dt = _parse_utc_iso(course.actual_departure)
+        planned_dt = _parse_utc_iso(course.planned_departure)
+        effective_dep = actual_dt or (
+            planned_dt + timedelta(minutes=dep_delay) if planned_dt is not None else None
+        )
+        if effective_dep is None or effective_dep >= cutoff:
+            active_dep_delays.append(dep_delay)
+
+    mean_dep_delay = (
+        round(sum(active_dep_delays) / len(active_dep_delays), 2) if active_dep_delays else None
+    )
+    return arrivals_count, departures_count, len(active_dep_delays), mean_dep_delay
 
 
 def _build_train_courses(
@@ -227,9 +334,18 @@ def _build_train_courses(
 
     for key, course in latest.items():
         is_cancelled = course.status == _CANCELLED
+        is_scheduled = course.status == _SCHEDULED
         delay = None if is_cancelled else max(0, course.delay_minutes)
+        has_arrival = bool(course.planned_arrival or course.actual_arrival)
+        has_departure = bool(course.planned_departure or course.actual_departure)
+        arrival_delay = (
+            None if (is_cancelled or not has_arrival) else max(0, course.arrival_delay_minutes)
+        )
+        departure_delay = (
+            None if (is_cancelled or not has_departure) else max(0, course.departure_delay_minutes)
+        )
         is_delayed = (not is_cancelled) and (delay is not None and delay > threshold)
-        severity = 3 if is_cancelled else (2 if is_delayed else 1)
+        severity = 3 if is_cancelled else (2 if is_delayed else (0 if is_scheduled else 1))
         course_id = f"{course.route_key}:{course.schedule_id or '0'}:{course.order_id or '0'}"
         items.append(
             (
@@ -245,6 +361,12 @@ def _build_train_courses(
                     carrier_code=course.carrier_code,
                     status=course.status,
                     delay_minutes=delay,
+                    planned_arrival=course.planned_arrival,
+                    actual_arrival=course.actual_arrival,
+                    arrival_delay_minutes=arrival_delay,
+                    planned_departure=course.planned_departure,
+                    actual_departure=course.actual_departure,
+                    departure_delay_minutes=departure_delay,
                     is_delayed=is_delayed,
                     is_cancelled=is_cancelled,
                     snapshots_count=counts[key],
@@ -276,33 +398,74 @@ def _fetch_snapshot_rows(
 ) -> list[_SnapshotRow]:
     cols = _table_columns(conn, "delay_snapshots")
     has_rich_cols = {"train_number", "train_name", "carrier_code"}.issubset(cols)
-    query = (
-        """
+    has_time_cols = {
+        "planned_arrival",
+        "actual_arrival",
+        "arrival_delay_minutes",
+        "planned_departure",
+        "actual_departure",
+        "departure_delay_minutes",
+    }.issubset(cols)
+    if has_rich_cols and has_time_cols:
+        query = """
         SELECT ds.id, tr.route_key, tr.station_name, ds.operating_date,
                ds.schedule_id, ds.order_id,
                COALESCE(NULLIF(ds.train_number, ''), tr.train_number) AS train_number,
                ds.train_name AS train_name,
                COALESCE(ds.carrier_code, tr.carrier_code) AS carrier_code,
-               ds.train_status, ds.effective_delay_minutes, ds.recorded_at
+               ds.train_status, ds.effective_delay_minutes, ds.recorded_at,
+               ds.planned_arrival, ds.actual_arrival, ds.arrival_delay_minutes,
+               ds.planned_departure, ds.actual_departure, ds.departure_delay_minutes
         FROM delay_snapshots ds
         JOIN tracked_routes tr ON tr.id = ds.route_id
         WHERE ds.operating_date BETWEEN ? AND ?
         ORDER BY ds.operating_date ASC, ds.recorded_at ASC, ds.id ASC;
         """
-        if has_rich_cols
-        else """
+    elif has_rich_cols:
+        query = """
+        SELECT ds.id, tr.route_key, tr.station_name, ds.operating_date,
+               ds.schedule_id, ds.order_id,
+               COALESCE(NULLIF(ds.train_number, ''), tr.train_number) AS train_number,
+               ds.train_name AS train_name,
+               COALESCE(ds.carrier_code, tr.carrier_code) AS carrier_code,
+               ds.train_status, ds.effective_delay_minutes, ds.recorded_at,
+               NULL AS planned_arrival, NULL AS actual_arrival, 0 AS arrival_delay_minutes,
+               NULL AS planned_departure, NULL AS actual_departure, 0 AS departure_delay_minutes
+        FROM delay_snapshots ds
+        JOIN tracked_routes tr ON tr.id = ds.route_id
+        WHERE ds.operating_date BETWEEN ? AND ?
+        ORDER BY ds.operating_date ASC, ds.recorded_at ASC, ds.id ASC;
+        """
+    elif has_time_cols:
+        query = """
         SELECT ds.id, tr.route_key, tr.station_name, ds.operating_date,
                ds.schedule_id, ds.order_id,
                tr.train_number AS train_number,
                NULL AS train_name,
                tr.carrier_code AS carrier_code,
-               ds.train_status, ds.effective_delay_minutes, ds.recorded_at
+               ds.train_status, ds.effective_delay_minutes, ds.recorded_at,
+               ds.planned_arrival, ds.actual_arrival, ds.arrival_delay_minutes,
+               ds.planned_departure, ds.actual_departure, ds.departure_delay_minutes
         FROM delay_snapshots ds
         JOIN tracked_routes tr ON tr.id = ds.route_id
         WHERE ds.operating_date BETWEEN ? AND ?
         ORDER BY ds.operating_date ASC, ds.recorded_at ASC, ds.id ASC;
         """
-    )
+    else:
+        query = """
+        SELECT ds.id, tr.route_key, tr.station_name, ds.operating_date,
+               ds.schedule_id, ds.order_id,
+               tr.train_number AS train_number,
+               NULL AS train_name,
+               tr.carrier_code AS carrier_code,
+               ds.train_status, ds.effective_delay_minutes, ds.recorded_at,
+               NULL AS planned_arrival, NULL AS actual_arrival, 0 AS arrival_delay_minutes,
+               NULL AS planned_departure, NULL AS actual_departure, 0 AS departure_delay_minutes
+        FROM delay_snapshots ds
+        JOIN tracked_routes tr ON tr.id = ds.route_id
+        WHERE ds.operating_date BETWEEN ? AND ?
+        ORDER BY ds.operating_date ASC, ds.recorded_at ASC, ds.id ASC;
+        """
     cursor = conn.execute(query, (start_date, end_date))
     return [
         _SnapshotRow(
@@ -318,6 +481,12 @@ def _fetch_snapshot_rows(
             status=str(r[9]),
             delay_minutes=int(r[10]),
             recorded_at=str(r[11]),
+            planned_arrival=str(r[12]) if r[12] is not None else None,
+            actual_arrival=str(r[13]) if r[13] is not None else None,
+            arrival_delay_minutes=int(r[14]) if r[14] is not None else 0,
+            planned_departure=str(r[15]) if r[15] is not None else None,
+            actual_departure=str(r[16]) if r[16] is not None else None,
+            departure_delay_minutes=int(r[17]) if r[17] is not None else 0,
         )
         for r in cursor.fetchall()
     ]
@@ -408,6 +577,9 @@ def build_site_stats(
         sample_trains = sorted({c.train_number for c in latest_courses.values() if c.train_number})[
             :8
         ]
+        arr_count, dep_count, active_dep_count, active_dep_mean = _route_departure_stats(
+            list(latest_courses.values()), generated
+        )
         routes.append(
             RouteStats(
                 **agg.model_dump(),
@@ -419,6 +591,10 @@ def build_site_stats(
                 last_recorded_at=newest.recorded_at if newest else None,
                 carriers=carriers,
                 sample_trains=sample_trains,
+                arrivals_count=arr_count,
+                departures_count=dep_count,
+                active_departures_count=active_dep_count,
+                active_departures_mean_delay_minutes=active_dep_mean,
             )
         )
 
@@ -445,6 +621,10 @@ def build_site_stats(
         notes=[
             f"Kurs punktualny: opóźnienie <= {on_time_threshold_minutes} min. "
             "Kurs odwołany liczy się do mianownika punktualności.",
+            "Kursy planowane (nierozpoczęte, status Scheduled) nie są liczone jako punktualne "
+            "do momentu rozpoczęcia biegu.",
+            "Kolor węzłów na schemacie sieci odpowiada średniemu opóźnieniu "
+            "aktualnych i przyszłych odjazdów z danej stacji.",
             "Każdy kurs (schedule_id + order_id) na monitorowanej stacji zapisywany jest osobno "
             "— pociągi nie nadpisują się w ramach jednej wersji danych.",
             "Każdy kurs liczymy raz dziennie (ostatni zapis); "

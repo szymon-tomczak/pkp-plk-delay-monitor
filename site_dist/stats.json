@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "demo_mode": true,
-  "generated_at_utc": "2026-12-17T23:06:58Z",
+  "generated_at_utc": "2026-12-18T09:22:43Z",
   "operating_date": "2026-12-18",
   "methodology": {
     "on_time_threshold_minutes": 5,
@@ -19,6 +19,8 @@
     "history_window_days": 14,
     "notes": [
       "Kurs punktualny: opóźnienie <= 5 min. Kurs odwołany liczy się do mianownika punktualności.",
+      "Kursy planowane (nierozpoczęte, status Scheduled) nie są liczone jako punktualne do momentu rozpoczęcia biegu.",
+      "Kolor węzłów na schemacie sieci odpowiada średniemu opóźnieniu aktualnych i przyszłych odjazdów z danej stacji.",
       "Każdy kurs (schedule_id + order_id) na monitorowanej stacji zapisywany jest osobno — pociągi nie nadpisują się w ramach jednej wersji danych.",
       "Każdy kurs liczymy raz dziennie (ostatni zapis); powtórzone zapisy tego samego kursu nie zawyżają liczb.",
       "Średnie i maksymalne opóźnienie dotyczą kursów nieodwołanych.",
@@ -41,6 +43,7 @@
     "punctual_courses": 1,
     "delayed_courses": 1,
     "cancelled_courses": 1,
+    "scheduled_courses": 0,
     "punctuality_percent": 33.3,
     "mean_delay_minutes": 13.0,
     "max_delay_minutes": 22,
@@ -52,6 +55,7 @@
       "punctual_courses": 1,
       "delayed_courses": 0,
       "cancelled_courses": 0,
+      "scheduled_courses": 0,
       "punctuality_percent": 100.0,
       "mean_delay_minutes": 4.0,
       "max_delay_minutes": 4,
@@ -67,13 +71,18 @@
       ],
       "sample_trains": [
         "KMŁ 33402"
-      ]
+      ],
+      "arrivals_count": 1,
+      "departures_count": 1,
+      "active_departures_count": 0,
+      "active_departures_mean_delay_minutes": null
     },
     {
       "unique_courses": 0,
       "punctual_courses": 0,
       "delayed_courses": 0,
       "cancelled_courses": 0,
+      "scheduled_courses": 0,
       "punctuality_percent": null,
       "mean_delay_minutes": null,
       "max_delay_minutes": null,
@@ -85,13 +94,18 @@
       "latest_status": null,
       "last_recorded_at": null,
       "carriers": [],
-      "sample_trains": []
+      "sample_trains": [],
+      "arrivals_count": 0,
+      "departures_count": 0,
+      "active_departures_count": 0,
+      "active_departures_mean_delay_minutes": null
     },
     {
       "unique_courses": 0,
       "punctual_courses": 0,
       "delayed_courses": 0,
       "cancelled_courses": 0,
+      "scheduled_courses": 0,
       "punctuality_percent": null,
       "mean_delay_minutes": null,
       "max_delay_minutes": null,
@@ -103,13 +117,18 @@
       "latest_status": null,
       "last_recorded_at": null,
       "carriers": [],
-      "sample_trains": []
+      "sample_trains": [],
+      "arrivals_count": 0,
+      "departures_count": 0,
+      "active_departures_count": 0,
+      "active_departures_mean_delay_minutes": null
     },
     {
       "unique_courses": 1,
       "punctual_courses": 0,
       "delayed_courses": 0,
       "cancelled_courses": 1,
+      "scheduled_courses": 0,
       "punctuality_percent": 0.0,
       "mean_delay_minutes": null,
       "max_delay_minutes": null,
@@ -125,13 +144,18 @@
       ],
       "sample_trains": [
         "REG 30512"
-      ]
+      ],
+      "arrivals_count": 1,
+      "departures_count": 1,
+      "active_departures_count": 0,
+      "active_departures_mean_delay_minutes": null
     },
     {
       "unique_courses": 0,
       "punctual_courses": 0,
       "delayed_courses": 0,
       "cancelled_courses": 0,
+      "scheduled_courses": 0,
       "punctuality_percent": null,
       "mean_delay_minutes": null,
       "max_delay_minutes": null,
@@ -143,13 +167,18 @@
       "latest_status": null,
       "last_recorded_at": null,
       "carriers": [],
-      "sample_trains": []
+      "sample_trains": [],
+      "arrivals_count": 0,
+      "departures_count": 0,
+      "active_departures_count": 0,
+      "active_departures_mean_delay_minutes": null
     },
     {
       "unique_courses": 1,
       "punctual_courses": 0,
       "delayed_courses": 1,
       "cancelled_courses": 0,
+      "scheduled_courses": 0,
       "punctuality_percent": 0.0,
       "mean_delay_minutes": 22.0,
       "max_delay_minutes": 22,
@@ -165,7 +194,11 @@
       ],
       "sample_trains": [
         "IC 1300"
-      ]
+      ],
+      "arrivals_count": 1,
+      "departures_count": 1,
+      "active_departures_count": 0,
+      "active_departures_mean_delay_minutes": null
     }
   ],
   "trains": [
@@ -178,6 +211,12 @@
       "carrier_code": "PR",
       "status": "Cancelled",
       "delay_minutes": null,
+      "planned_arrival": "2026-12-17T09:00:00Z",
+      "actual_arrival": null,
+      "arrival_delay_minutes": null,
+      "planned_departure": "2026-12-17T09:05:00Z",
+      "actual_departure": null,
+      "departure_delay_minutes": null,
       "is_delayed": false,
       "is_cancelled": true,
       "snapshots_count": 1,
@@ -192,6 +231,12 @@
       "carrier_code": "IC",
       "status": "Running",
       "delay_minutes": 22,
+      "planned_arrival": "2026-12-17T07:30:00Z",
+      "actual_arrival": "2026-12-17T07:52:00Z",
+      "arrival_delay_minutes": 22,
+      "planned_departure": "2026-12-17T07:35:00Z",
+      "actual_departure": "2026-12-17T07:57:00Z",
+      "departure_delay_minutes": 22,
       "is_delayed": true,
       "is_cancelled": false,
       "snapshots_count": 1,
@@ -206,6 +251,12 @@
       "carrier_code": "KMŁ",
       "status": "Running",
       "delay_minutes": 4,
+      "planned_arrival": "2026-12-17T08:10:00Z",
+      "actual_arrival": "2026-12-17T08:14:00Z",
+      "arrival_delay_minutes": 4,
+      "planned_departure": "2026-12-17T08:15:00Z",
+      "actual_departure": "2026-12-17T08:19:00Z",
+      "departure_delay_minutes": 4,
       "is_delayed": false,
       "is_cancelled": false,
       "snapshots_count": 1,
@@ -218,6 +269,7 @@
       "punctual_courses": 1,
       "delayed_courses": 1,
       "cancelled_courses": 1,
+      "scheduled_courses": 0,
       "punctuality_percent": 33.3,
       "mean_delay_minutes": 13.0,
       "max_delay_minutes": 22,
