@@ -124,7 +124,10 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"
+          AUTH_B64=$(printf "x-access-token:%s" "${GITHUB_TOKEN}" | base64 -w0)
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}"
           python -m plk_monitor.site_publish
 
       - name: Record last_site_publish_date in LIVE SQLite
@@ -146,25 +149,44 @@ jobs:
               storage.close()
           PY
 
-      - name: Checkpoint SQLite WAL before saving cache
+      - name: Prune old rows, verify integrity, and checkpoint SQLite WAL
+        id: db_verify
         if: always()
         run: |
           python - <<'PY'
+          import os
           import sqlite3
           from pathlib import Path
 
+          from plk_monitor.storage import SqliteStorage
+
           db_path = Path("data/monitor_live.db")
+          db_ok = False
           if db_path.is_file():
+              storage = SqliteStorage(os.environ["DATABASE_URL"])
+              try:
+                  storage.initialize()
+                  storage.prune_old_records(keep_days=30)
+              finally:
+                  storage.close()
+
               conn = sqlite3.connect(db_path)
               try:
-                  conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                  conn.commit()
+                  check = conn.execute("PRAGMA integrity_check;").fetchone()
+                  db_ok = check is not None and str(check[0]).lower() == "ok"
+                  if db_ok:
+                      conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                      conn.commit()
               finally:
                   conn.close()
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"db_ok={'true' if db_ok else 'false'}\n")
+          print(f"SQLite integrity_check ok={db_ok}")
           PY
 
       - name: Save LIVE SQLite database to cache
-        if: always() && hashFiles('data/monitor_live.db') != ''
+        if: always() && steps.db_verify.outputs.db_ok == 'true' && hashFiles('data/monitor_live.db') != ''
         uses: actions/cache/save@v4
         with:
           path: data/monitor_live.db

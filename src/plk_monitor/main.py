@@ -128,12 +128,17 @@ class PollerService:
         self._latest_by_route: dict[str, TrainSnapshot] = {}
         self._schedule_meta: dict[tuple[str, str], ScheduleTrainMeta] = {}
         self._last_schedules_version: str | None = None
+        self._poll_lock = asyncio.Lock()
         self._rehydrate_latest_from_storage()
 
     def _rehydrate_latest_from_storage(self) -> None:
-        existing = self._storage.get_latest_snapshots(limit=200)
-        for snap in existing:
-            self._latest_by_route.setdefault(snap.route_key, snap)
+        for route in self._settings.tracked_routes:
+            snaps = self._storage.get_latest_snapshots(route_key=route.route_id, limit=1)
+            if snaps:
+                self._latest_by_route[route.route_id] = snaps[0]
+        if not self._latest_by_route:
+            for snap in self._storage.get_latest_snapshots(limit=200):
+                self._latest_by_route.setdefault(snap.route_key, snap)
         self._schedule_meta = self._storage.get_schedule_metadata_map()
 
     def _station_ids(self) -> list[str]:
@@ -229,22 +234,17 @@ class PollerService:
             f"{today_local.isoformat()}:{self._last_schedules_version or 'v0'}:"
             f"{','.join(stations)}:{','.join(carriers or [])}"
         )
-        if (
-            not force
-            and self._schedule_meta
-            and self._storage.get_poller_state(_LAST_SCHEDULES_SYNC_KEY) == sync_key
-        ):
+        if not force and self._storage.get_poller_state(_LAST_SCHEDULES_SYNC_KEY) == sync_key:
             return 0
         items = await self._provider.fetch_schedules(
             operating_date=today_local,
             stations=stations,
             carriers_include=carriers,
         )
-        if not items:
-            return 0
-        self._storage.upsert_schedule_metadata(items)
-        for item in items:
-            self._schedule_meta[(item.schedule_id, item.order_id)] = item
+        if items:
+            self._storage.upsert_schedule_metadata(items)
+            for item in items:
+                self._schedule_meta[(item.schedule_id, item.order_id)] = item
         self._storage.set_poller_state(_LAST_SCHEDULES_SYNC_KEY, sync_key)
         logger.info(
             "Schedule metadata synchronized",
@@ -299,7 +299,7 @@ class PollerService:
         carriers_include: list[str] | None,
         since: str | None,
         now_utc: datetime,
-    ) -> list[OperationsDeltaPage]:
+    ) -> tuple[list[OperationsDeltaPage], bool]:
         first_page = await self._call_fetch_operations(
             stations=stations,
             carriers_include=carriers_include,
@@ -309,25 +309,38 @@ class PollerService:
         )
         pages = [first_page]
         current = first_page
+        active_since = since
         page_num = 1
+        complete = True
         while current.has_next_page and page_num < _MAX_PAGES_PER_TICK:
             page_num += 1
             try:
-                current = await self._call_fetch_operations(
+                next_page = await self._call_fetch_operations(
                     stations=stations,
                     carriers_include=carriers_include,
-                    since=since,
+                    since=active_since,
                     page=page_num,
                     now_utc=now_utc,
                 )
             except QuotaExhaustedError:
+                complete = False
                 logger.warning(
                     "Stopping pagination early due to quota exhaustion",
                     extra={"fetched_pages": len(pages)},
                 )
                 break
+            if next_page.page == 1 and page_num > 1:
+                # HTTP 410 triggered a baseline resync mid-pagination; restart cleanly.
+                pages = [next_page]
+                current = next_page
+                active_since = None
+                page_num = 1
+                continue
+            current = next_page
             pages.append(current)
-        return pages
+        if current.has_next_page:
+            complete = False
+        return pages, complete
 
     def _ordered_cached_routes(self) -> list[TrainSnapshot]:
         ordered: list[TrainSnapshot] = []
@@ -344,6 +357,10 @@ class PollerService:
 
     async def poll_once(self, *, now_utc: datetime | None = None) -> PollCycleResult:
         """Execute one adaptive polling tick, preserving cache on upstream/quota errors."""
+        async with self._poll_lock:
+            return await self._poll_once_unlocked(now_utc=now_utc)
+
+    async def _poll_once_unlocked(self, *, now_utc: datetime | None = None) -> PollCycleResult:
         current_utc = _ensure_utc(now_utc if now_utc is not None else self._now_fn())
         quota_status = self._budgeter.get_status(now_utc=current_utc)
         decision = self._scheduler.evaluate(quota_status, now_utc=current_utc)
@@ -379,14 +396,14 @@ class PollerService:
                         data_version=remote_version,
                     )
 
-                pages = await self._fetch_all_pages(
+                pages, pages_complete = await self._fetch_all_pages(
                     stations=stations,
                     carriers_include=carriers,
                     since=last_version if changed and last_version is not None else None,
                     now_utc=current_utc,
                 )
             else:
-                pages = await self._fetch_all_pages(
+                pages, pages_complete = await self._fetch_all_pages(
                     stations=stations,
                     carriers_include=carriers,
                     since=last_version,
@@ -446,7 +463,13 @@ class PollerService:
                 self._latest_by_route[snapshot.route_key] = snapshot
                 persisted_snapshots.append(snapshot)
 
-        self._storage.set_poller_state(_LAST_DATA_VERSION_KEY, newest_version)
+        if pages_complete:
+            self._storage.set_poller_state(_LAST_DATA_VERSION_KEY, newest_version)
+        else:
+            logger.warning(
+                "Pagination incomplete; keeping previous data_version cursor to avoid losing pages",
+                extra={"fetched_pages": len(pages), "candidate_version": newest_version},
+            )
         self._storage.set_poller_state(
             _LAST_POLL_AT_KEY,
             current_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -489,6 +512,7 @@ class PollerService:
             return False
         await self._report_generator.generate(operating_date=due_date)
         self._storage.set_poller_state(_LAST_DAILY_REPORT_DATE_KEY, due_date)
+        self._storage.prune_old_records(keep_days=30, now_utc=current_utc)
         return True
 
     async def run_forever(
@@ -552,12 +576,13 @@ def build_runtime(settings: Settings) -> AppRuntime:
     http_client: ResilientHttpClient | None = None
     provider: TrainDataProvider
     if settings.DEMO_MODE:
-        demo_today = datetime.now(tz=ZoneInfo(settings.TIMEZONE)).date()
+        demo_now_local = datetime.now(tz=ZoneInfo(settings.TIMEZONE))
         provider = MockPlkApiClient(
             settings.FIXTURES_DIR,
             tracked_routes=settings.tracked_routes,
             scenario="delayed",
-            operating_date=demo_today,
+            operating_date=demo_now_local.date(),
+            reference_now_local=demo_now_local,
         )
     else:
         http_client = ResilientHttpClient(settings, budgeter)

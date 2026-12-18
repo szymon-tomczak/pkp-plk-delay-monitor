@@ -312,7 +312,11 @@ class Settings(BaseSettings):
         if value is None:
             return None
         raw = value.get_secret_value()
-        validate_url_static(raw, allowed_schemes=frozenset({"https"}))
+        validate_url_static(
+            raw,
+            allowed_schemes=frozenset({"https"}),
+            allowed_ports=frozenset({443}),
+        )
         return value
 
     @field_validator("TIMEZONE", "QUOTA_TIMEZONE")
@@ -404,9 +408,17 @@ def load_settings(
                 stripped = line.strip()
                 if not stripped or stripped.startswith("#") or "=" not in stripped:
                     continue
+                if stripped.lower().startswith("export "):
+                    stripped = stripped[7:].strip()
                 key, val = stripped.split("=", 1)
-                if key.strip() == "CONFIG_FILE":
-                    raw_config_path = val.strip().strip('"').strip("'")
+                if key.strip().upper() == "CONFIG_FILE":
+                    val_stripped = val.strip()
+                    raw_val = (
+                        val_stripped
+                        if val_stripped.startswith(('"', "'"))
+                        else val_stripped.split("#", 1)[0].strip()
+                    )
+                    raw_config_path = raw_val.strip('"').strip("'")
                     break
     config_path = Path(raw_config_path) if raw_config_path is not None else Path("./config.yaml")
     overrides.setdefault("CONFIG_FILE", config_path)

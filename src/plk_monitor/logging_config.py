@@ -23,6 +23,10 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
         "api_key",
         "access_token",
         "secret",
+        "github_token",
+        "x-access-token",
+        "password",
+        "client_secret",
     }
 )
 
@@ -164,6 +168,8 @@ class RedactingFilter(logging.Filter):
         rendered = record.getMessage()
         record.msg = redact_text(rendered)
         record.args = None
+        if record.exc_text:
+            record.exc_text = redact_text(record.exc_text)
         return True
 
 
@@ -188,13 +194,26 @@ class _JsonFormatter(logging.Formatter):
 
 
 class _ConsoleFormatter(logging.Formatter):
-    """Human-readable console log formatter."""
+    """Human-readable console log formatter with exception redaction and CRLF neutralization."""
 
     def __init__(self) -> None:
         super().__init__(
             fmt="%(asctime)s %(levelname)-8s [%(name)s] %(message)s",
             datefmt="%Y-%m-%dT%H:%M:%SZ",
         )
+
+    def formatException(self, ei: Any) -> str:
+        return redact_text(super().formatException(ei))
+
+    def format(self, record: logging.LogRecord) -> str:
+        # Neutralize CRLF log injection in the primary message line while keeping tracebacks intact.
+        original_msg = record.msg
+        if isinstance(original_msg, str):
+            record.msg = original_msg.replace("\r", "\\r").replace("\n", "\\n")
+        try:
+            return super().format(record)
+        finally:
+            record.msg = original_msg
 
 
 def configure_logging(

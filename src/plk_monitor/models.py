@@ -132,6 +132,7 @@ class AlertEvent(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     route_key: str
+    course_key: str = ""
     train_number: str
     station_name: str
     operating_date: str

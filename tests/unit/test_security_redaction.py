@@ -94,3 +94,31 @@ def test_tls_strict_ssl_context_and_ast_no_verify_false(project_root: Path) -> N
                 raise AssertionError(f"Prohibited verify=False found in {py_file}")
             if isinstance(node, ast.Attribute) and node.attr == "CERT_NONE":
                 raise AssertionError(f"Prohibited ssl.CERT_NONE found in {py_file}")
+
+
+def test_console_formatter_redacts_exceptions_and_neutralizes_crlf() -> None:
+    from plk_monitor.logging_config import _ConsoleFormatter
+
+    fmt = _ConsoleFormatter()
+    secret = "super_secret_console_token_987654"
+    try:
+        raise RuntimeError(f"Failed request Authorization: Bearer {secret}")
+    except RuntimeError:
+        import sys
+
+        exc_info = sys.exc_info()
+
+    record = logging.LogRecord(
+        name="plk_monitor.test",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg="Line1\r\nFAKE_LOG_ENTRY",
+        args=None,
+        exc_info=exc_info,
+    )
+    rendered = fmt.format(record)
+    assert secret not in rendered
+    assert "[REDACTED]" in rendered
+    first_line = rendered.splitlines()[0]
+    assert "Line1\\r\\nFAKE_LOG_ENTRY" in first_line

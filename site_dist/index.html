@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
   <meta
     http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';"
@@ -34,6 +35,7 @@
     </div>
   </div>
 
+  <div id="overview-view">
   <header class="board-hero">
     <div class="container board-hero__grid">
       <div class="board-hero__info">
@@ -124,7 +126,7 @@
           <span class="panel-kicker">STATYSTYKA OGÓLNOPOLSKA · /API/V1/OPERATIONS/STATISTICS</span>
           <h2 id="network-heading">Statystyka krajowa — cała sieć PKP PLK</h2>
           <p id="network-stats-sub" class="board-panel__sub">
-            Zbiorcze liczniki dzienne dla całej sieci kolejowej w Polsce (niezależnie od wybranych 6 stacji).
+            Zbiorcze liczniki dzienne dla całej sieci kolejowej w Polsce (niezależnie od monitorowanych stacji).
           </p>
         </div>
         <span id="network-stats-date" class="board-tag">—</span>
@@ -157,99 +159,15 @@
     <section aria-labelledby="board-heading" class="board-panel board-panel--departures section">
       <div class="board-panel__head">
         <div>
-          <span class="panel-kicker">TABLICE STACYJNE · PRZYJAZDY I ODJAZDY</span>
+          <span class="panel-kicker">TABLICE STACYJNE · NAJBLIŻSZA GODZINA</span>
           <h2 id="board-heading">Monitorowane stacje</h2>
           <p class="board-panel__sub">
-            Wybierz stację poniżej, aby otworzyć tablicę odjazdów i przyjazdów z planowymi oraz rzeczywistymi godzinami.
+            Wybierz stację poniżej, aby przejść do jej dedykowanej tablicy odjazdów i przyjazdów na najbliższą godzinę.
           </p>
         </div>
       </div>
 
       <div id="stations-grid" class="stations-grid" role="group" aria-label="Wybierz monitorowaną stację"></div>
-
-      <div id="station-placeholder" class="station-placeholder">
-        Kliknij wybraną stację powyżej, aby wyświetlić jej odjazdy i przyjazdy.
-      </div>
-
-      <div id="station-board-panel" class="station-board" hidden>
-        <div class="station-board__head">
-          <div>
-            <span class="panel-kicker">WYBRANA STACJA</span>
-            <h3 id="selected-station-name" class="station-board__title">—</h3>
-            <p id="selected-station-meta" class="station-board__meta">—</p>
-          </div>
-          <div class="station-board__actions">
-            <div class="board-tabs" role="tablist" aria-label="Widok tablicy stacyjnej">
-              <button
-                id="tab-departures"
-                class="board-tab board-tab--active"
-                type="button"
-                role="tab"
-                aria-selected="true"
-                data-tab="departures"
-              >
-                Odjazdy (<span id="tab-departures-count">0</span>)
-              </button>
-              <button
-                id="tab-arrivals"
-                class="board-tab"
-                type="button"
-                role="tab"
-                aria-selected="false"
-                data-tab="arrivals"
-              >
-                Przyjazdy (<span id="tab-arrivals-count">0</span>)
-              </button>
-            </div>
-            <button id="station-close-btn" class="btn btn--ghost btn--sm" type="button">
-              Zamknij
-            </button>
-          </div>
-        </div>
-
-        <div class="board-toolbar">
-          <div class="board-toolbar__filters">
-            <label class="filter-toggle" for="routes-problem-only">
-              <input id="routes-problem-only" class="filter-toggle__input" type="checkbox">
-              <span class="filter-toggle__box" aria-hidden="true"></span>
-              <span class="filter-toggle__label">Tylko opóźnione lub odwołane</span>
-            </label>
-
-            <label class="filter-toggle" for="hide-scheduled-only">
-              <input id="hide-scheduled-only" class="filter-toggle__input" type="checkbox">
-              <span class="filter-toggle__box" aria-hidden="true"></span>
-              <span class="filter-toggle__label">Ukryj nierozpoczęte (planowane)</span>
-            </label>
-
-            <label class="toolbar-field toolbar-field--search" for="train-search-input">
-              <span class="sr-only">Szukaj pociągu po numerze lub nazwie</span>
-              <input
-                id="train-search-input"
-                class="board-control"
-                type="search"
-                placeholder="Szukaj: nr pociągu lub nazwa…"
-                autocomplete="off"
-              >
-            </label>
-
-            <span id="routes-count" class="board-tag">0 połączeń</span>
-          </div>
-        </div>
-
-        <div class="board-table-head">
-          <button type="button" class="sort-btn sort-btn--active" data-sort="time" data-label="Godzina" aria-pressed="true">
-            <span id="time-col-label">GODZINA ODJAZDU</span><span class="sort-btn__dir" aria-hidden="true">▲</span>
-          </button>
-          <button type="button" class="sort-btn" data-sort="train" data-label="Pociąg lub nazwa" aria-pressed="false">
-            <span>POCIĄG / NAZWA</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
-          </button>
-          <button type="button" class="sort-btn" data-sort="status" data-label="Status i opóźnienie" aria-pressed="false">
-            <span>STATUS I OPÓŹNIENIE</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
-          </button>
-        </div>
-
-        <ul id="routes-list" class="board-list" aria-live="polite"></ul>
-      </div>
     </section>
 
     <section aria-labelledby="trend-heading" class="board-panel section">
@@ -291,6 +209,107 @@
       </div>
     </section>
   </main>
+  </div>
+
+  <section id="station-view" class="container station-view" aria-labelledby="selected-station-name" hidden>
+    <div id="station-stale-banner" class="alert alert--warn" role="status" aria-live="polite" hidden></div>
+    <div id="station-error-banner" class="alert alert--error" role="alert" hidden></div>
+
+    <div class="station-view__nav">
+      <button id="station-back-btn" class="btn btn--board" type="button">
+        ← Wszystkie stacje
+      </button>
+      <span id="station-window-pill" class="board-tag board-tag--accent">Najbliższa godzina</span>
+    </div>
+
+    <div id="station-board-panel" class="board-panel board-panel--station-page" data-tab="departures">
+      <div class="station-board__head station-board__head--page">
+        <div>
+          <span class="panel-kicker">TABLICA STACYJNA · NAJBLIŻSZA GODZINA</span>
+          <h1 id="selected-station-name" class="station-view__title">—</h1>
+          <p id="selected-station-meta" class="station-board__meta">—</p>
+        </div>
+      </div>
+
+      <div class="board-tabs board-tabs--hero" role="tablist" aria-label="Wybierz tablicę: odjazdy lub przyjazdy">
+        <button
+          id="tab-departures"
+          class="board-tab board-tab--departures board-tab--active"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="routes-list"
+          data-tab="departures"
+        >
+          <span class="board-tab__label">↗ Odjazdy</span>
+          <span id="tab-departures-count" class="board-tab__count">0</span>
+        </button>
+        <button
+          id="tab-arrivals"
+          class="board-tab board-tab--arrivals"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="routes-list"
+          data-tab="arrivals"
+        >
+          <span class="board-tab__label">↙ Przyjazdy</span>
+          <span id="tab-arrivals-count" class="board-tab__count">0</span>
+        </button>
+      </div>
+
+      <div class="board-toolbar">
+        <div class="board-toolbar__filters">
+          <label class="filter-toggle" for="routes-problem-only">
+            <input id="routes-problem-only" class="filter-toggle__input" type="checkbox">
+            <span class="filter-toggle__box" aria-hidden="true"></span>
+            <span class="filter-toggle__label">Tylko opóźnione lub odwołane</span>
+          </label>
+
+          <label class="toolbar-field toolbar-field--search" for="train-search-input">
+            <span class="sr-only">Szukaj pociągu po numerze lub nazwie</span>
+            <input
+              id="train-search-input"
+              class="board-control"
+              type="search"
+              placeholder="Szukaj: nr pociągu lub nazwa…"
+              autocomplete="off"
+            >
+          </label>
+
+          <span id="routes-count" class="board-tag">0 połączeń</span>
+        </div>
+      </div>
+
+      <div class="board-table-head">
+        <button type="button" class="sort-btn sort-btn--active" data-sort="time" data-label="Godzina" aria-pressed="true">
+          <span id="time-col-label">GODZINA ODJAZDU</span><span class="sort-btn__dir" aria-hidden="true">▲</span>
+        </button>
+        <button type="button" class="sort-btn" data-sort="train" data-label="Pociąg lub nazwa" aria-pressed="false">
+          <span>POCIĄG / NAZWA</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
+        </button>
+        <button type="button" class="sort-btn" data-sort="status" data-label="Status i opóźnienie" aria-pressed="false">
+          <span>STATUS I OPÓŹNIENIE</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
+        </button>
+      </div>
+
+      <ul id="routes-list" class="board-list" aria-live="polite"></ul>
+
+      <div id="board-pagination" class="board-pagination" hidden>
+        <button id="load-more-btn" class="btn btn--board btn--load-more" type="button">
+          Pokaż kolejne 5 odjazdów
+        </button>
+        <div class="board-pagination__secondary">
+          <button id="show-all-btn" class="btn btn--ghost btn--sm" type="button" hidden>
+            Pokaż wszystkie
+          </button>
+          <button id="collapse-list-btn" class="btn btn--ghost btn--sm" type="button" hidden>
+            Zwiń do pierwszych 5
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <footer class="page-footer">
     <div class="container page-footer__stack">

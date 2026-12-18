@@ -119,19 +119,93 @@ def test_aggregate_daily_stats_punctuality_math() -> None:
         quota_used_today=42,
         quota_cap_daily=900,
     )
-    assert stats.total_runs == 4
-    assert stats.on_time_runs == 2  # +4m and +2m
-    assert stats.delayed_runs == 1  # +22m
+    # WAW-KRK-IC1300 appears twice (dv-1 +22m -> dv-2 +2m); unique-course dedup keeps latest (+2m).
+    assert stats.total_runs == 3
+    assert stats.on_time_runs == 2  # +2m (IC 1300) and +4m (EIP 3500)
+    assert stats.delayed_runs == 0
     assert stats.cancelled_runs == 1  # TLK 53102
-    assert stats.punctuality_percent == 50.0
-    assert stats.mean_delay_minutes == 9.33  # (22 + 4 + 2) / 3 non-cancelled
-    assert stats.max_delay_minutes == 22
+    assert stats.punctuality_percent == 66.7
+    assert stats.mean_delay_minutes == 3.0  # (2 + 4) / 2 non-cancelled
+    assert stats.max_delay_minutes == 4
     assert stats.quota_used_today == 42
     assert stats.quota_cap_daily == 900
     assert len(stats.top_delayed_routes) == 3
-    assert stats.top_delayed_routes[0].route_key == "WAW-KRK-IC1300"
-    assert stats.top_delayed_routes[0].max_delay_minutes == 22
-    assert stats.top_delayed_routes[0].mean_delay_minutes == 12.0
+    assert stats.top_delayed_routes[0].route_key == "GDN-WAW-EIP3500"
+    assert stats.top_delayed_routes[0].max_delay_minutes == 4
+    assert stats.top_delayed_routes[0].mean_delay_minutes == 4.0
+
+
+def test_aggregate_daily_stats_excludes_scheduled_clamps_early_and_ignores_cancelled_max() -> None:
+    snaps = [
+        TrainSnapshot(
+            route_key="WAW-KRK-IC1300",
+            train_number="IC 1300",
+            station_id="33506",
+            station_name="Warszawa",
+            operating_date="2026-12-17",
+            schedule_id="S1",
+            order_id="1",
+            data_version="dv-1",
+            train_status=TrainStatus.SCHEDULED,
+            arrival_delay_minutes=0,
+            departure_delay_minutes=0,
+            effective_delay_minutes=0,
+            recorded_at="2026-12-17T08:00:00Z",
+        ),
+        TrainSnapshot(
+            route_key="WAW-KRK-IC1300",
+            train_number="IC 1301",
+            station_id="33506",
+            station_name="Warszawa",
+            operating_date="2026-12-17",
+            schedule_id="S1",
+            order_id="2",
+            data_version="dv-1",
+            train_status=TrainStatus.RUNNING,
+            arrival_delay_minutes=-5,
+            departure_delay_minutes=-5,
+            effective_delay_minutes=-5,
+            recorded_at="2026-12-17T08:00:00Z",
+        ),
+        TrainSnapshot(
+            route_key="WAW-KRK-IC1300",
+            train_number="IC 1302",
+            station_id="33506",
+            station_name="Warszawa",
+            operating_date="2026-12-17",
+            schedule_id="S1",
+            order_id="3",
+            data_version="dv-1",
+            train_status=TrainStatus.RUNNING,
+            arrival_delay_minutes=10,
+            departure_delay_minutes=10,
+            effective_delay_minutes=10,
+            recorded_at="2026-12-17T08:00:00Z",
+        ),
+        TrainSnapshot(
+            route_key="WAW-KRK-IC1300",
+            train_number="IC 1303",
+            station_id="33506",
+            station_name="Warszawa",
+            operating_date="2026-12-17",
+            schedule_id="S1",
+            order_id="4",
+            data_version="dv-1",
+            train_status=TrainStatus.CANCELLED,
+            arrival_delay_minutes=99,
+            departure_delay_minutes=99,
+            effective_delay_minutes=99,
+            recorded_at="2026-12-17T08:00:00Z",
+        ),
+    ]
+    stats = aggregate_daily_stats(snaps, operating_date="2026-12-17", on_time_threshold_minutes=5)
+    assert stats.total_runs == 4
+    assert stats.on_time_runs == 1  # early (-5 -> 0); Scheduled excluded
+    assert stats.delayed_runs == 1  # +10m
+    assert stats.cancelled_runs == 1
+    assert stats.punctuality_percent == 33.3  # 1 / (1 + 1 + 1)
+    assert stats.mean_delay_minutes == 5.0  # (0 + 10) / 2
+    assert stats.max_delay_minutes == 10  # cancelled 99m excluded
 
 
 def test_aggregate_empty_snapshots() -> None:
@@ -182,6 +256,18 @@ def test_is_daily_report_due_europe_warsaw_schedule() -> None:
         is None
     )
 
+    # Missed yesterday's report -> caught up during 00:00..02:00 local window
+    early_next_day_utc = datetime(2026, 12, 18, 0, 30, tzinfo=UTC)  # 01:30 Warsaw
+    assert (
+        is_daily_report_due(
+            early_next_day_utc,
+            timezone_name="Europe/Warsaw",
+            schedule_time="23:15",
+            last_generated_date="2026-12-16",
+        )
+        == "2026-12-17"
+    )
+
 
 async def test_daily_report_generator_creates_json_only(
     tmp_path: Path,
@@ -216,14 +302,14 @@ async def test_daily_report_generator_creates_json_only(
     assert not (artifacts.output_dir / "tweet.txt").exists()
     assert not (artifacts.output_dir / "summary_card.png").exists()
 
-    # Validate stats.json
+    # Validate stats.json (unique courses: 3)
     parsed_json = json.loads(artifacts.stats_path.read_text(encoding="utf-8"))
     assert parsed_json["operating_date"] == "2026-12-17"
-    assert parsed_json["total_runs"] == 4
+    assert parsed_json["total_runs"] == 3
     assert parsed_json["on_time_runs"] == 2
-    assert parsed_json["delayed_runs"] == 1
+    assert parsed_json["delayed_runs"] == 0
     assert parsed_json["cancelled_runs"] == 1
-    assert parsed_json["punctuality_percent"] == 50.0
+    assert parsed_json["punctuality_percent"] == 66.7
     assert parsed_json["quota_used_today"] == 2
     assert parsed_json["quota_cap_daily"] == 900
     assert parsed_json["network_stats"]["total_trains"] == 4200

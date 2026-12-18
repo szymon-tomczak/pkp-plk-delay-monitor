@@ -504,3 +504,74 @@ async def test_poller_e2e_multi_train_same_station_schedule_enrichment_and_netwo
     assert persisted_net is not None
     assert persisted_net.total_trains == 4200
     storage.close()
+
+
+@respx.mock
+async def test_incomplete_pagination_does_not_advance_cursor_and_prune_removes_old_rows(
+    tmp_path: Path,
+    project_root: Path,
+) -> None:
+    db_path = tmp_path / "pagination_prune.db"
+    settings = _make_live_settings(tmp_path, project_root / "fixtures", db_path)
+    storage = SqliteStorage(settings.DATABASE_URL)
+    storage.initialize()
+    storage.sync_tracked_routes(settings.tracked_routes)
+
+    now = datetime(2026, 12, 17, 10, 0, 0, tzinfo=UTC)
+    cache = InMemoryTTLCache(default_ttl_seconds=60, utc_now_fn=lambda: now)
+    budgeter = DualWindowBudgeter.from_settings(storage.connection, settings, now_fn=lambda: now)
+    scheduler = AdaptiveScheduler.from_settings(settings)
+    alerts = AlertEngine.from_settings(settings, storage=storage, now_fn=lambda: now)
+
+    # Burn 89 of 90 hourly slots so only 1 request remains (page 1 ok, page 2 hits quota)
+    for _ in range(89):
+        budgeter.acquire(RequestPurpose.VERSION_CHECK, now_utc=now)
+    storage.set_poller_state("last_data_version", "dv-prev")
+
+    page1_payload = {
+        "generatedAt": "2026-12-17T10:00:00Z",
+        "dataVersion": "dv-new-incomplete",
+        "pagination": {"page": 1, "pageSize": 2500, "hasNextPage": True},
+        "trains": [
+            {
+                "scheduleId": 1300,
+                "orderId": 9001300,
+                "operatingDate": "2026-12-17",
+                "trainStatus": "P",
+                "stations": [
+                    {
+                        "stationId": 33506,
+                        "plannedArrival": "2026-12-17T10:15:00",
+                        "arrivalDelayMinutes": 5,
+                    }
+                ],
+            }
+        ],
+        "stations": {"33506": "Warszawa Zachodnia"},
+    }
+    respx.get("https://pdp-api.plk-sa.pl/api/v1/operations").mock(
+        return_value=httpx.Response(200, json=page1_payload)
+    )
+
+    async with ResilientHttpClient(settings, budgeter, now_fn=lambda: now) as http:
+        api = LivePlkApiClient(http, storage=storage, tracked_routes=settings.tracked_routes)
+        poller = PollerService(
+            settings, storage, cache, budgeter, scheduler, alerts, api, now_fn=lambda: now
+        )
+        res = await poller.poll_once(now_utc=now)
+        assert res.outcome == "ok"
+        assert res.snapshots_persisted == 1
+        # Cursor MUST remain at dv-prev because page 2 was not fetched!
+        assert storage.get_poller_state("last_data_version") == "dv-prev"
+
+    # Insert an old snapshot (>30 days) and verify prune_old_records removes only old rows
+    old_snap = storage.get_snapshots_for_date("2026-12-17")[0].model_copy(
+        update={"operating_date": "2026-10-01", "data_version": "dv-ancient"}
+    )
+    storage.upsert_snapshot(old_snap)
+    deleted = storage.prune_old_records(keep_days=30, now_utc=now)
+    assert deleted["delay_snapshots"] == 1
+    assert len(storage.get_snapshots_for_date("2026-10-01")) == 0
+    assert len(storage.get_snapshots_for_date("2026-12-17")) == 1
+
+    storage.close()

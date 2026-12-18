@@ -89,7 +89,7 @@ class AlertEngine:
         self._getaddrinfo_fn = getaddrinfo_fn
         self._http_client = http_client
         self._webhook_timeout_seconds = webhook_timeout_seconds
-        self._memory_cooldowns: dict[tuple[str, str, AlertType], datetime] = {}
+        self._memory_cooldowns: dict[tuple[str, str, str, AlertType], datetime] = {}
 
     @classmethod
     def from_settings(
@@ -120,10 +120,17 @@ class AlertEngine:
             return AlertType.DELAY
         return None
 
+    @staticmethod
+    def _course_key(snapshot: TrainSnapshot) -> str:
+        if snapshot.schedule_id or snapshot.order_id:
+            return f"{snapshot.schedule_id or ''}:{snapshot.order_id or ''}"
+        return snapshot.train_number.strip()
+
     def _has_active_cooldown(
         self,
         route_key: str,
         operating_date: str,
+        course_key: str,
         alert_type: AlertType,
         now_utc: datetime,
     ) -> bool:
@@ -134,8 +141,9 @@ class AlertEngine:
                 operating_date,
                 alert_type,
                 now_iso,
+                course_key=course_key,
             )
-        key = (route_key, operating_date, alert_type)
+        key = (route_key, operating_date, course_key, alert_type)
         cooldown_until = self._memory_cooldowns.get(key)
         if cooldown_until is None:
             return False
@@ -159,7 +167,7 @@ class AlertEngine:
                 delivery_status=delivery_status,
             )
         else:
-            key = (event.route_key, event.operating_date, event.alert_type)
+            key = (event.route_key, event.operating_date, event.course_key, event.alert_type)
             self._memory_cooldowns[key] = cooldown_until_dt
 
     def evaluate_snapshot(
@@ -173,10 +181,12 @@ class AlertEngine:
         if alert_type is None:
             return None
 
+        course_key = self._course_key(snapshot)
         current_utc = _ensure_utc(now_utc if now_utc is not None else self._now_fn())
         if self._has_active_cooldown(
             snapshot.route_key,
             snapshot.operating_date,
+            course_key,
             alert_type,
             current_utc,
         ):
@@ -186,10 +196,14 @@ class AlertEngine:
         cooldown_dt = current_utc + timedelta(minutes=self._cooldown_minutes)
         cooldown_iso = _format_utc_iso(cooldown_dt)
         threshold = 0 if alert_type == AlertType.CANCELLATION else self._delay_threshold_minutes
-        dedup_key = f"{snapshot.route_key}:{snapshot.operating_date}:{alert_type.value}:{now_iso}"
+        dedup_key = (
+            f"{snapshot.route_key}:{snapshot.operating_date}:{course_key}:"
+            f"{alert_type.value}:{now_iso}"
+        )
 
         return AlertEvent(
             route_key=snapshot.route_key,
+            course_key=course_key,
             train_number=snapshot.train_number,
             station_name=snapshot.station_name,
             operating_date=snapshot.operating_date,
@@ -215,6 +229,7 @@ class AlertEngine:
         target = resolve_and_pin_url(
             secret.get_secret_value(),
             allowed_schemes=frozenset({"https"}),
+            allowed_ports=frozenset({443}),
             getaddrinfo_fn=self._getaddrinfo_fn,
         )
         headers = {

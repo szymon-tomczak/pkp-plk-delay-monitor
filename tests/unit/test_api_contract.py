@@ -221,3 +221,46 @@ def test_parse_schedules_response_full_and_shortened() -> None:
     assert short_items[0].train_number == "IC 3100"
     assert short_items[0].train_name == "KRAKUS"
     assert short_items[0].carrier_code == "IC"
+
+
+def test_parse_operations_handles_string_false_booleans_safely() -> None:
+    payload = {
+        "generatedAt": "2026-12-17T19:22:02Z",
+        "dataVersion": "dv-bool-1",
+        "pagination": {"page": 1, "hasNextPage": "false"},
+        "trains": [
+            {
+                "scheduleId": 100,
+                "orderId": 200,
+                "operatingDate": "2026-12-17",
+                "trainStatus": "P",
+                "stations": [{"stationId": 33506, "isCancelled": "false"}],
+            }
+        ],
+    }
+    page = parse_operations_response(payload)
+    assert page.has_next_page is False
+    assert page.operations[0].is_cancelled is False
+    assert page.operations[0].status == TrainStatus.RUNNING
+
+
+async def test_mock_plk_api_client_shifts_timestamps_to_operating_date_and_reference_now(
+    project_root: Path,
+) -> None:
+    fixtures_dir = project_root / "fixtures"
+    ref_now = datetime(2026, 12, 20, 14, 0, 0)
+    client = MockPlkApiClient(
+        fixtures_dir,
+        scenario="delayed",
+        operating_date=date(2026, 12, 20),
+        reference_now_local=ref_now,
+    )
+    ops = await client.fetch_operations(stations=["33506", "80416", "83501"])
+    assert len(ops.operations) == 3
+    first = ops.operations[0]
+    assert first.operating_date == date(2026, 12, 20)
+    assert first.planned_arrival_local is not None
+    assert first.actual_arrival_local is not None
+    # Anchor is 08:45 -> 08:30 planned becomes 13:45 (-15m), +22m actual becomes 14:07 (+7m)
+    assert first.planned_arrival_local == datetime(2026, 12, 20, 13, 45, 0)
+    assert first.actual_arrival_local == datetime(2026, 12, 20, 14, 7, 0)

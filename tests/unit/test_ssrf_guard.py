@@ -62,11 +62,21 @@ from plk_monitor.storage import SqliteStorage
         "https://[::ffff:127.0.0.1]/alert",
         "https://[::ffff:10.0.0.1]/alert",
         "https://[::ffff:8.8.8.8]/alert",
+        "https://hooks.example.com\\@127.0.0.1/alert",
     ],
 )
 def test_ssrf_static_rejects_unsafe_schemes_hosts_and_ips(bad_url: str) -> None:
     with pytest.raises(SsrfBlockedError):
         validate_url_static(bad_url)
+
+
+def test_ssrf_static_rejects_disallowed_ports_for_webhooks() -> None:
+    with pytest.raises(SsrfBlockedError, match="port"):
+        validate_url_static(
+            "https://hooks.example.com:6379/alert",
+            allowed_schemes=frozenset({"https"}),
+            allowed_ports=frozenset({443}),
+        )
 
 
 def test_ssrf_allows_http_only_when_explicitly_permitted_still_blocking_private() -> None:

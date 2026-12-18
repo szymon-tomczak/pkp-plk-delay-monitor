@@ -804,15 +804,14 @@ h2 {
 .station-card {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  padding: 0.9rem 1rem;
+  gap: 0.6rem;
+  padding: 0.95rem 1rem;
   background: var(--bg-inset);
   border: 2px solid var(--border-strong);
   border-left: 5px solid var(--border-strong);
   color: var(--text);
   font-family: var(--font-sans);
   text-align: left;
-  cursor: pointer;
   transition: border-color 0.12s ease, background-color 0.12s ease;
 }
 
@@ -837,14 +836,23 @@ h2 {
   background: var(--bg-elevated);
 }
 
-.station-card:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
+.station-card__trigger {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.station-card--active {
-  border-color: var(--amber);
-  background: rgba(255, 179, 0, 0.1);
+.station-card__trigger:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 4px;
 }
 
 .station-card__top {
@@ -856,7 +864,7 @@ h2 {
 }
 
 .station-card__name {
-  font-size: 1.02rem;
+  font-size: 1.04rem;
   font-weight: 800;
   color: var(--text);
 }
@@ -864,7 +872,7 @@ h2 {
 .station-card__stats {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem 0.75rem;
+  gap: 0.35rem 0.75rem;
   font-family: var(--font-mono);
   font-size: 0.75rem;
   color: var(--text-muted);
@@ -875,21 +883,79 @@ h2 {
   color: var(--text-secondary);
 }
 
-.station-placeholder {
-  padding: 1.35rem 1rem;
-  text-align: center;
-  background: var(--bg-inset);
-  border: 1px dashed var(--border-strong);
-  color: var(--text-muted);
-  font-size: 0.9rem;
+.station-card__quick-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
 }
 
-/* ---------- Selected Station Arrivals / Departures Board ---------- */
+.station-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  padding: 0.38rem 0.55rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  font-variant-numeric: tabular-nums;
+}
 
-.station-board {
-  margin-top: 1rem;
-  padding-top: 1rem;
-  border-top: 2px solid var(--border-strong);
+.station-quick-btn--departures:hover {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: #05080d;
+}
+
+.station-quick-btn--arrivals:hover {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #05080d;
+}
+
+.station-quick-btn:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+/* ---------- Dedicated Station View (Wariant B) ---------- */
+
+.station-view {
+  padding: 1.35rem 0 2.75rem;
+}
+
+.station-view__nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.board-tag--accent {
+  border-color: var(--amber-border);
+  color: var(--amber-bright);
+  background: var(--amber-soft);
+}
+
+.board-panel--station-page {
+  border-top: 4px solid var(--amber);
+  padding: 1.35rem;
+}
+
+.board-panel--station-page[data-tab="arrivals"] {
+  border-top-color: var(--blue);
 }
 
 .station-board__head {
@@ -898,56 +964,59 @@ h2 {
   align-items: flex-end;
   justify-content: space-between;
   gap: 0.85rem 1rem;
-  margin-bottom: 0.9rem;
+  margin-bottom: 1rem;
 }
 
-.station-board__title {
-  margin: 0;
-  font-size: 1.3rem;
+.station-view__title {
+  margin: 0.1rem 0 0;
+  font-size: clamp(1.5rem, 3vw, 2.15rem);
   font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.12;
   color: var(--text);
 }
 
 .station-board__meta {
-  margin: 0.2rem 0 0;
-  font-size: 0.84rem;
-  color: var(--text-muted);
+  margin: 0.35rem 0 0;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
 }
 
-.station-board__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.65rem;
-}
-
-.board-tabs {
-  display: inline-flex;
+.board-tabs--hero {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
   background: var(--bg-inset);
   border: 2px solid var(--border-strong);
-  padding: 0.18rem;
-  gap: 0.2rem;
+  padding: 0.42rem;
+  margin-bottom: 1rem;
 }
 
 .board-tab {
-  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  min-height: 54px;
+  padding: 0.65rem 1rem;
+  background: var(--bg-panel);
   color: var(--text-secondary);
-  border: 0;
+  border: 2px solid var(--border);
   border-radius: var(--radius);
-  padding: 0.42rem 0.9rem;
   font-family: var(--font-mono);
-  font-size: 0.8rem;
+  font-size: 0.98rem;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.1s ease;
   font-variant-numeric: tabular-nums;
 }
 
 .board-tab:hover {
   color: var(--text);
   background: var(--bg-elevated);
+  border-color: var(--border-bright);
 }
 
 .board-tab:focus-visible {
@@ -955,13 +1024,47 @@ h2 {
   outline-offset: 2px;
 }
 
-.board-tab--active {
+.board-tab__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.8rem;
+  padding: 0.12rem 0.48rem;
+  border-radius: var(--radius);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.board-tab--departures.board-tab--active {
   background: var(--amber);
+  border-color: var(--amber-bright);
+  color: #05080d;
+  box-shadow: 0 0 0 1px rgba(255, 179, 0, 0.35), 0 6px 20px rgba(255, 179, 0, 0.18);
+}
+
+.board-tab--departures.board-tab--active:hover {
+  background: var(--amber-bright);
   color: #05080d;
 }
 
-.board-tab--active:hover {
-  background: var(--amber-bright);
+.board-tab--arrivals.board-tab--active {
+  background: var(--blue);
+  border-color: #7dd3fc;
+  color: #05080d;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 6px 20px rgba(56, 189, 248, 0.18);
+}
+
+.board-tab--arrivals.board-tab--active:hover {
+  background: #7dd3fc;
+  color: #05080d;
+}
+
+.board-tab--active .board-tab__count {
+  background: rgba(5, 8, 13, 0.18);
+  border-color: rgba(5, 8, 13, 0.35);
   color: #05080d;
 }
 
@@ -1098,6 +1201,11 @@ h2 {
   opacity: 1;
 }
 
+.board-panel--station-page[data-tab="arrivals"] .board-table-head {
+  border-bottom-color: var(--blue);
+  color: #bae6fd;
+}
+
 .board-list {
   list-style: none;
   margin: 0;
@@ -1106,8 +1214,52 @@ h2 {
   flex-direction: column;
   border: 1px solid var(--border);
   border-top: 0;
-  max-height: 680px;
-  overflow-y: auto;
+}
+
+.board-pagination {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 1rem 0.85rem;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-top: 0;
+}
+
+.btn--load-more {
+  width: min(440px, 100%);
+  min-height: 46px;
+  font-size: 0.88rem;
+  letter-spacing: 0.03em;
+  text-transform: none;
+}
+
+.board-pagination__secondary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.eta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.42rem;
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 800;
+  background: var(--blue-soft);
+  border: 1px solid var(--blue-border);
+  color: #bae6fd;
+  font-variant-numeric: tabular-nums;
+}
+
+.eta-pill--soon {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+  color: var(--amber-bright);
 }
 
 .board-row {
@@ -1606,6 +1758,22 @@ h2 {
 
   .board-panel {
     padding: 0.9rem;
+  }
+
+  .board-panel--station-page {
+    padding: 0.95rem;
+  }
+
+  .board-tabs--hero {
+    gap: 0.35rem;
+    padding: 0.3rem;
+  }
+
+  .board-tab {
+    min-height: 48px;
+    padding: 0.5rem 0.6rem;
+    font-size: 0.84rem;
+    gap: 0.4rem;
   }
 
   .toolbar-field--search {

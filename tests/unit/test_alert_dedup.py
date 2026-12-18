@@ -250,3 +250,32 @@ async def test_failed_webhook_records_cooldown_and_never_leaks_secret_url(
     assert row["channel"] == "webhook"
     assert row["delivery_status"] == "failed"
     assert secret_hook not in getattr(caplog, "text", "")
+
+
+async def test_cooldown_is_scoped_per_course_on_same_station(temp_db: SqliteStorage) -> None:
+    temp_db.sync_tracked_routes(_route_configs())
+    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    engine = AlertEngine(
+        temp_db,
+        delay_threshold_minutes=15,
+        cooldown_minutes=60,
+        now_fn=lambda: now,
+    )
+
+    train_a = _make_snapshot(delay_minutes=20).model_copy(
+        update={"schedule_id": "2027", "order_id": "101", "train_number": "IC 1300"}
+    )
+    train_b = _make_snapshot(delay_minutes=25).model_copy(
+        update={"schedule_id": "2027", "order_id": "102", "train_number": "REG 30512"}
+    )
+
+    res_a = await engine.process_snapshot(train_a)
+    res_b = await engine.process_snapshot(train_b)
+    assert res_a is not None
+    assert res_b is not None
+    assert res_a.event.course_key == "2027:101"
+    assert res_b.event.course_key == "2027:102"
+    assert res_a.event.dedup_key != res_b.event.dedup_key
+
+    # Same train_a within cooldown is still suppressed
+    assert await engine.process_snapshot(train_a) is None

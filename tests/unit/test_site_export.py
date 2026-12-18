@@ -387,6 +387,7 @@ def test_scheduled_courses_not_counted_as_punctual_and_departure_mean_is_compute
     route_a = next(r for r in doc["routes"] if r["route_key"] == "R-A")
     assert route_a["arrivals_count"] == 3  # IC 101, 103, 104
     assert route_a["departures_count"] == 4  # IC 101, 102, 103, 105
+    assert route_a["active_arrivals_count"] == 2  # IC 101 (09:15) and IC 104 (09:35) within 1h
     assert route_a["active_departures_count"] == 2  # IC 101 (+12) and IC 102 (+0)
     assert route_a["active_departures_mean_delay_minutes"] == 6.0
 

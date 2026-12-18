@@ -30,6 +30,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from plk_monitor.logging_config import redact_text
+
 DEFAULT_SITE_DIR = Path("site_dist")
 DEFAULT_BRANCH = "gh-pages"
 DEFAULT_REMOTE = "origin"
@@ -43,9 +45,24 @@ ALLOWED_SITE_FILES: frozenset[str] = frozenset(
     }
 )
 PROTECTED_BRANCHES: frozenset[str] = frozenset({"main", "master"})
+_ALLOWED_STATS_TOP_KEYS: frozenset[str] = frozenset(
+    {
+        "schema_version",
+        "demo_mode",
+        "generated_at_utc",
+        "operating_date",
+        "methodology",
+        "network_stats",
+        "summary",
+        "routes",
+        "trains",
+        "history",
+    }
+)
 
 _BRANCH_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._/-]{0,127}\Z")
 _REMOTE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+_URL_USERINFO_RE = re.compile(r"(https?://)[^/@\s]+@")
 
 
 class SitePublishError(RuntimeError):
@@ -91,6 +108,11 @@ def _validate_stats_json(stats_path: Path) -> str:
 
     if not isinstance(payload, dict):
         raise SitePublishError("stats.json must contain a JSON object.")
+    unexpected_keys = sorted(set(payload.keys()) - _ALLOWED_STATS_TOP_KEYS)
+    if unexpected_keys:
+        raise SitePublishError(
+            f"stats.json contains unexpected top-level keys: {', '.join(unexpected_keys)}"
+        )
     if payload.get("schema_version") != 1:
         raise SitePublishError(
             f"Unsupported stats.json schema_version: {payload.get('schema_version')!r}"
@@ -143,6 +165,11 @@ def validate_site_dir(site_dir: Path) -> tuple[tuple[str, ...], str]:
     return tuple(sorted(ALLOWED_SITE_FILES)), operating_date
 
 
+def _sanitize_git_detail(text: str) -> str:
+    redacted = _URL_USERINFO_RE.sub(r"\1[REDACTED]@", text)
+    return redact_text(redacted)
+
+
 def _run_git(git_bin: str, args: Sequence[str], *, cwd: Path) -> str:
     completed = subprocess.run(  # noqa: S603
         [git_bin, *args],
@@ -152,8 +179,9 @@ def _run_git(git_bin: str, args: Sequence[str], *, cwd: Path) -> str:
         check=False,
     )
     if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout).strip()
-        raise SitePublishError(f"git {' '.join(args)} failed: {detail}")
+        detail = _sanitize_git_detail((completed.stderr or completed.stdout).strip())
+        safe_cmd = _sanitize_git_detail(" ".join(args))
+        raise SitePublishError(f"git {safe_cmd} failed: {detail}")
     return completed.stdout.strip()
 
 
@@ -193,6 +221,8 @@ def publish_site(
         push_target = _run_git(git_bin, ["remote", "get-url", target_remote], cwd=source_repo)
     if not push_target:
         raise SitePublishError(f"Remote '{target_remote}' has no configured URL.")
+    if push_target.strip().startswith("-"):
+        raise SitePublishError("Invalid push target URL (must not start with '-').")
 
     author_name = _git_config_or_default(git_bin, source_repo, "user.name", "PKP PLK Delay Monitor")
     author_email = _git_config_or_default(

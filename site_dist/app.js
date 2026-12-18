@@ -6,6 +6,9 @@
   const STALE_DATA_THRESHOLD_HOURS = 30;
   const STALE_DATA_THRESHOLD_MS = STALE_DATA_THRESHOLD_HOURS * 60 * 60 * 1000;
   const ACTIVE_DEPARTURE_GRACE_MS = 5 * 60 * 1000;
+  const UPCOMING_WINDOW_MS = 60 * 60 * 1000;
+  const PAGE_STEP = 5;
+  const LIVE_TICK_MS = 30 * 1000;
   const SVG_NS = "http://www.w3.org/2000/svg";
   const DEFAULT_MONITORED_SCOPE =
     "Małopolska, Podkarpacie (w tym kierunek Kraków–Krosno z odcinkiem ZKA do Zagórza) " +
@@ -139,11 +142,12 @@
     selectedRouteKey: "",
     stationTab: "departures",
     problemOnly: false,
-    hideScheduled: false,
     searchQuery: "",
     sortBy: "time",
     sortDir: "asc",
     chartMetric: "punctuality",
+    visibleLimit: PAGE_STEP,
+    pendingFocusIndex: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -155,8 +159,12 @@
     operatingDate: $("operating-date"),
     monitoredScope: $("monitored-scope"),
     reloadBtn: $("reload-btn"),
+    overviewView: $("overview-view"),
+    stationView: $("station-view"),
     staleBanner: $("stale-banner"),
     errorBanner: $("error-banner"),
+    stationStaleBanner: $("station-stale-banner"),
+    stationErrorBanner: $("station-error-banner"),
     networkMap: $("network-map"),
     mapCaption: $("map-caption"),
     kpiBreakdown: $("kpi-breakdown"),
@@ -169,6 +177,7 @@
     kpiRuns: $("kpi-runs-cancelled"),
     kpiRunsSub: $("kpi-runs-cancelled-sub"),
     networkSection: $("network-stats-section"),
+    networkStatsSub: $("network-stats-sub"),
     networkDate: $("network-stats-date"),
     netTotal: $("net-total"),
     netInProgress: $("net-in-progress"),
@@ -176,7 +185,8 @@
     netNotStarted: $("net-not-started"),
     netCancelled: $("net-cancelled"),
     stationsGrid: $("stations-grid"),
-    stationPlaceholder: $("station-placeholder"),
+    stationBackBtn: $("station-back-btn"),
+    stationWindowPill: $("station-window-pill"),
     stationBoardPanel: $("station-board-panel"),
     selectedStationName: $("selected-station-name"),
     selectedStationMeta: $("selected-station-meta"),
@@ -184,14 +194,16 @@
     tabArrivals: $("tab-arrivals"),
     tabDeparturesCount: $("tab-departures-count"),
     tabArrivalsCount: $("tab-arrivals-count"),
-    stationCloseBtn: $("station-close-btn"),
     problemOnly: $("routes-problem-only"),
-    hideScheduled: $("hide-scheduled-only"),
     trainSearch: $("train-search-input"),
     routesCount: $("routes-count"),
     timeColLabel: $("time-col-label"),
     sortButtons: Array.from(document.querySelectorAll(".sort-btn[data-sort]")),
     routesList: $("routes-list"),
+    boardPagination: $("board-pagination"),
+    loadMoreBtn: $("load-more-btn"),
+    showAllBtn: $("show-all-btn"),
+    collapseListBtn: $("collapse-list-btn"),
     trendSub: $("trend-sub"),
     trendSelect: $("trend-metric-select"),
     trendChart: $("trend-chart"),
@@ -301,6 +313,69 @@
     } catch {
       return date.toISOString().slice(11, 16);
     }
+  }
+
+  function formatShortTimeMs(ms) {
+    if (!Number.isFinite(ms)) {
+      return "—";
+    }
+    return formatShortTime(new Date(ms).toISOString());
+  }
+
+  function getWarsawDateIso(nowMs) {
+    const dt = new Date(nowMs);
+    try {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Warsaw",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).formatToParts(dt);
+      const y = parts.find((p) => p.type === "year")?.value;
+      const m = parts.find((p) => p.type === "month")?.value;
+      const d = parts.find((p) => p.type === "day")?.value;
+      if (y && m && d) {
+        return `${y}-${m}-${d}`;
+      }
+    } catch {
+      // Fallback below
+    }
+    return dt.toISOString().slice(0, 10);
+  }
+
+  function isOperatingDateEnded(doc, nowMs) {
+    const opDate = safeText(doc && doc.operating_date, "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(opDate)) {
+      return false;
+    }
+    return opDate < getWarsawDateIso(nowMs);
+  }
+
+  function pluralizePl(count, one, few, many) {
+    const abs = Math.abs(Math.trunc(count));
+    const mod10 = abs % 10;
+    const mod100 = abs % 100;
+    if (abs === 1) {
+      return one;
+    }
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+      return few;
+    }
+    return many;
+  }
+
+  function pluralizeEvent(count, mode) {
+    return mode === "departures"
+      ? pluralizePl(count, "odjazd", "odjazdy", "odjazdów")
+      : pluralizePl(count, "przyjazd", "przyjazdy", "przyjazdów");
+  }
+
+  function formatEtaLabel(effectiveMs, nowMs) {
+    if (!Number.isFinite(effectiveMs)) {
+      return "";
+    }
+    const diffMin = Math.max(0, Math.round((effectiveMs - nowMs) / 60000));
+    return diffMin <= 0 ? "teraz" : `za ${diffMin} min`;
   }
 
   function svgEl(name, attrs = {}) {
@@ -455,11 +530,31 @@
     return result;
   }
 
+  function getEventDelayMinutes(train, mode) {
+    if (train.isCancelled || train.rawStatus === "Cancelled") {
+      return null;
+    }
+    if (mode === "departures") {
+      if (train.departureDelayMinutes !== null) {
+        return Math.max(0, train.departureDelayMinutes);
+      }
+      if (train.arrivalDelayMinutes === null && train.delayMinutes !== null) {
+        return Math.max(0, train.delayMinutes);
+      }
+      return 0;
+    }
+    if (train.arrivalDelayMinutes !== null) {
+      return Math.max(0, train.arrivalDelayMinutes);
+    }
+    if (train.departureDelayMinutes === null && train.delayMinutes !== null) {
+      return Math.max(0, train.delayMinutes);
+    }
+    return 0;
+  }
+
   function classifyBoardEvent(train, mode, threshold) {
-    const eventDelay = mode === "departures"
-      ? (train.departureDelayMinutes ?? train.delayMinutes)
-      : (train.arrivalDelayMinutes ?? train.delayMinutes);
-    const delayVal = eventDelay === null ? 0 : Math.max(0, eventDelay);
+    const eventDelay = getEventDelayMinutes(train, mode);
+    const delayVal = eventDelay === null ? 0 : eventDelay;
 
     if (train.isCancelled || train.rawStatus === "Cancelled") {
       return { label: "ODWOŁANY", tone: "bad", severity: 3, eventDelay: null };
@@ -502,17 +597,48 @@
     const actualIso = mode === "departures" ? train.actualDeparture : train.actualArrival;
     const plannedMs = parseIsoMs(plannedIso);
     const actualMs = parseIsoMs(actualIso);
-    const sortMs = plannedMs ?? actualMs ?? Number.MAX_SAFE_INTEGER;
-    return { plannedIso, actualIso, plannedMs, actualMs, sortMs };
+    const delayMin = Math.max(0, getEventDelayMinutes(train, mode) ?? 0);
+    const effectiveMs = actualMs ?? (plannedMs !== null ? plannedMs + delayMin * 60000 : null);
+    const effectiveIso = actualIso || (effectiveMs !== null ? new Date(effectiveMs).toISOString() : "");
+    const sortMs = effectiveMs ?? plannedMs ?? actualMs ?? Number.MAX_SAFE_INTEGER;
+    return { plannedIso, actualIso, plannedMs, actualMs, effectiveMs, effectiveIso, sortMs };
+  }
+
+  function isUpcomingInNextHour(train, mode, nowMs) {
+    if (train.rawStatus === "Completed") {
+      return false;
+    }
+    const { effectiveMs } = eventTimeInfo(train, mode);
+    if (effectiveMs === null) {
+      return false;
+    }
+    return effectiveMs >= nowMs && effectiveMs <= nowMs + UPCOMING_WINDOW_MS;
+  }
+
+  function getUpcomingStationEvents(doc, routeKey, mode, nowMs) {
+    if (isOperatingDateEnded(doc, nowMs)) {
+      return [];
+    }
+    return getStationEvents(routeKey, mode).filter((train) =>
+      isUpcomingInNextHour(train, mode, nowMs)
+    );
   }
 
   /* ---------- Error & stale banners ---------- */
 
+  function setBannerText(elements, text) {
+    for (const el of elements) {
+      if (!el) {
+        continue;
+      }
+      el.textContent = text;
+      el.hidden = !text;
+    }
+  }
+
   function showError(message) {
-    els.staleBanner.textContent = "";
-    els.staleBanner.hidden = true;
-    els.errorBanner.textContent = message;
-    els.errorBanner.hidden = false;
+    setBannerText([els.staleBanner, els.stationStaleBanner], "");
+    setBannerText([els.errorBanner, els.stationErrorBanner], message);
     if (els.topBanner) {
       els.topBanner.dataset.mode = "error";
     }
@@ -522,32 +648,32 @@
   }
 
   function clearError() {
-    els.errorBanner.textContent = "";
-    els.errorBanner.hidden = true;
+    setBannerText([els.errorBanner, els.stationErrorBanner], "");
   }
 
   function renderStaleWarning(doc) {
     const raw = safeText(doc.generated_at_utc, "");
     const generatedMs = raw ? Date.parse(raw) : Number.NaN;
     if (!Number.isFinite(generatedMs)) {
-      els.staleBanner.textContent =
-        "Uwaga: dane są nieaktualne lub brak poprawnego znacznika czasu (generated_at_utc).";
-      els.staleBanner.hidden = false;
+      setBannerText(
+        [els.staleBanner, els.stationStaleBanner],
+        "Uwaga: dane są nieaktualne lub brak poprawnego znacznika czasu (generated_at_utc)."
+      );
       return;
     }
 
     const ageMs = Date.now() - generatedMs;
     if (ageMs > STALE_DATA_THRESHOLD_MS) {
       const ageHours = Math.floor(ageMs / (60 * 60 * 1000));
-      els.staleBanner.textContent =
+      setBannerText(
+        [els.staleBanner, els.stationStaleBanner],
         `Uwaga: dane są nieaktualne — ostatnia aktualizacja była ${ageHours} godz. temu ` +
-        `(ponad ${STALE_DATA_THRESHOLD_HOURS} godz., wygenerowano: ${formatTimestamp(raw)}).`;
-      els.staleBanner.hidden = false;
+          `(ponad ${STALE_DATA_THRESHOLD_HOURS} godz., wygenerowano: ${formatTimestamp(raw)}).`
+      );
       return;
     }
 
-    els.staleBanner.textContent = "";
-    els.staleBanner.hidden = true;
+    setBannerText([els.staleBanner, els.stationStaleBanner], "");
   }
 
   /* ---------- Top bar, KPIs, national stats, methodology ---------- */
@@ -637,6 +763,16 @@
       return;
     }
     els.networkSection.hidden = false;
+    const stationCount = intOr(
+      (doc.methodology || {}).monitored_stations,
+      Array.isArray(doc.routes) ? doc.routes.length : 0
+    );
+    if (els.networkStatsSub && stationCount > 0) {
+      const stationWord = pluralizePl(stationCount, "stacji", "stacji", "stacji");
+      els.networkStatsSub.textContent =
+        `Zbiorcze liczniki dzienne dla całej sieci kolejowej w Polsce ` +
+        `(niezależnie od wybranych ${stationCount} ${stationWord}).`;
+    }
     els.networkDate.textContent = `POLSKA · ${safeText(net.operating_date, safeText(doc.operating_date))}`;
     els.netTotal.textContent = fmtInt(net.total_trains);
     els.netInProgress.textContent = fmtInt(net.in_progress_count);
@@ -838,19 +974,98 @@
     }
 
     els.networkMap.replaceChildren(svg);
+    const totalMonitoredNodes = MAP_NODES.filter((n) => n.monitored).length;
     if (stationsWithDepartures === 0) {
       els.mapCaption.textContent =
         "Brak aktualnych lub przyszłych odjazdów w bieżącym zrzucie — kolor węzłów oznacza średnie opóźnienie odjazdów.";
     } else {
       els.mapCaption.textContent =
-        `Stacje z aktualnymi/przyszłymi odjazdami: ${stationsWithDepartures}/6. ` +
+        `Stacje z aktualnymi/przyszłymi odjazdami: ${stationsWithDepartures}/${totalMonitoredNodes}. ` +
         "Kolor węzła = średnie opóźnienie odjazdów ze stacji.";
+    }
+  }
+
+  /* ---------- URL Routing (Wariant B: dedicated station view) ---------- */
+
+  function readUrlSelection() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const station = safeText(params.get("station"), "");
+      const rawTab = safeText(params.get("tab"), "").toLowerCase();
+      const tab = rawTab === "arrivals" ? "arrivals" : "departures";
+      return { station, tab };
+    } catch {
+      return { station: "", tab: "departures" };
+    }
+  }
+
+  function writeUrlSelection(routeKey, tab, { replace = false } = {}) {
+    try {
+      const url = new URL(window.location.href);
+      if (routeKey) {
+        url.searchParams.set("station", routeKey);
+        url.searchParams.set("tab", tab === "arrivals" ? "arrivals" : "departures");
+      } else {
+        url.searchParams.delete("station");
+        url.searchParams.delete("tab");
+      }
+      const nextUrl = url.pathname + url.search + url.hash;
+      if (replace) {
+        window.history.replaceState({ station: routeKey, tab }, "", nextUrl);
+      } else {
+        window.history.pushState({ station: routeKey, tab }, "", nextUrl);
+      }
+    } catch {
+      // Ignore history API errors under restricted origins (e.g. file://)
+    }
+  }
+
+  function openStationView(routeKey, tab = "departures", { updateHistory = true, scrollTop = true } = {}) {
+    const normalizedTab = tab === "arrivals" ? "arrivals" : "departures";
+    const stationChanged = state.selectedRouteKey !== routeKey;
+    state.selectedRouteKey = routeKey;
+    state.stationTab = normalizedTab;
+    state.visibleLimit = PAGE_STEP;
+    state.pendingFocusIndex = null;
+    if (stationChanged) {
+      state.problemOnly = false;
+      state.searchQuery = "";
+      if (els.problemOnly) {
+        els.problemOnly.checked = false;
+      }
+      if (els.trainSearch) {
+        els.trainSearch.value = "";
+      }
+    }
+    if (updateHistory) {
+      writeUrlSelection(routeKey, normalizedTab);
+    }
+    renderStationBoard();
+    if (scrollTop) {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+  }
+
+  function openOverview({ updateHistory = true, scrollTop = false } = {}) {
+    state.selectedRouteKey = "";
+    state.visibleLimit = PAGE_STEP;
+    state.pendingFocusIndex = null;
+    if (updateHistory) {
+      writeUrlSelection("", "departures");
+    }
+    if (state.doc) {
+      renderStationsGrid(state.doc);
+    }
+    renderStationBoard();
+    if (scrollTop) {
+      window.scrollTo({ top: 0, behavior: "auto" });
     }
   }
 
   /* ---------- Clickable Stations Grid & Arrivals / Departures Board ---------- */
 
   function renderStationsGrid(doc) {
+    const nowMs = Date.now();
     const threshold = getOnTimeThreshold(doc);
     const routes = Array.isArray(doc.routes) ? doc.routes : [];
     const frag = document.createDocumentFragment();
@@ -858,29 +1073,25 @@
     const validKeys = new Set(routes.map((r) => safeText(r.route_key, "")));
     if (state.selectedRouteKey && !validKeys.has(state.selectedRouteKey)) {
       state.selectedRouteKey = "";
+      writeUrlSelection("", "departures", { replace: true });
     }
 
     for (const route of routes) {
       const routeKey = safeText(route.route_key, "");
       const stationName = safeText(route.station_name, "Stacja");
-      const isSelected = state.selectedRouteKey === routeKey;
 
-      const depEvents = getStationEvents(routeKey, "departures");
-      const arrEvents = getStationEvents(routeKey, "arrivals");
-      const depCount = numOrNull(route.departures_count) !== null
-        ? intOr(route.departures_count)
-        : depEvents.length;
-      const arrCount = numOrNull(route.arrivals_count) !== null
-        ? intOr(route.arrivals_count)
-        : arrEvents.length;
+      const upcomingDeps = getUpcomingStationEvents(doc, routeKey, "departures", nowMs);
+      const upcomingArrs = getUpcomingStationEvents(doc, routeKey, "arrivals", nowMs);
       const metric = computeStationDepartureMetric(doc, route);
       const depStatus = classifyDepartureMean(metric.meanDelay, metric.activeCount, threshold);
 
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = `station-card station-card--${depStatus.tone}` +
-        (isSelected ? " station-card--active" : "");
-      card.setAttribute("aria-pressed", isSelected ? "true" : "false");
+      const card = document.createElement("article");
+      card.className = `station-card station-card--${depStatus.tone}`;
+
+      const trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "station-card__trigger";
+      trigger.setAttribute("aria-label", `Otwórz tablicę stacji ${stationName}`);
 
       const top = document.createElement("div");
       top.className = "station-card__top";
@@ -900,33 +1111,38 @@
       const statsRow = document.createElement("div");
       statsRow.className = "station-card__stats";
 
-      const depSpan = document.createElement("span");
-      depSpan.className = "station-card__stat";
-      depSpan.textContent = `Odjazdy: ${depCount}`;
+      const windowStat = document.createElement("span");
+      windowStat.className = "station-card__stat station-card__stat--accent";
+      windowStat.textContent =
+        `Najbliższa godzina: ${upcomingDeps.length} odj. · ${upcomingArrs.length} przyj.`;
+      statsRow.appendChild(windowStat);
 
-      const arrSpan = document.createElement("span");
-      arrSpan.className = "station-card__stat";
-      arrSpan.textContent = `Przyjazdy: ${arrCount}`;
-
-      statsRow.append(depSpan, arrSpan);
-
-      if (metric.activeCount > 0) {
-        const activeSpan = document.createElement("span");
-        activeSpan.className = "station-card__stat station-card__stat--accent";
-        activeSpan.textContent = `Akt./przyszłe odj.: ${metric.activeCount}`;
-        statsRow.appendChild(activeSpan);
-      }
-
-      card.append(top, statsRow);
-      card.addEventListener("click", () => {
-        if (state.selectedRouteKey === routeKey) {
-          state.selectedRouteKey = "";
-        } else {
-          state.selectedRouteKey = routeKey;
-        }
-        renderStationsGrid(doc);
-        renderStationBoard();
+      trigger.append(top, statsRow);
+      trigger.addEventListener("click", () => {
+        openStationView(routeKey, "departures");
       });
+
+      const quickActions = document.createElement("div");
+      quickActions.className = "station-card__quick-actions";
+
+      const depBtn = document.createElement("button");
+      depBtn.type = "button";
+      depBtn.className = "station-quick-btn station-quick-btn--departures";
+      depBtn.textContent = `↗ Odjazdy (${upcomingDeps.length})`;
+      depBtn.addEventListener("click", () => {
+        openStationView(routeKey, "departures");
+      });
+
+      const arrBtn = document.createElement("button");
+      arrBtn.type = "button";
+      arrBtn.className = "station-quick-btn station-quick-btn--arrivals";
+      arrBtn.textContent = `↙ Przyjazdy (${upcomingArrs.length})`;
+      arrBtn.addEventListener("click", () => {
+        openStationView(routeKey, "arrivals");
+      });
+
+      quickActions.append(depBtn, arrBtn);
+      card.append(trigger, quickActions);
       frag.appendChild(card);
     }
 
@@ -957,11 +1173,16 @@
     const isDep = state.stationTab === "departures";
     els.tabDepartures.classList.toggle("board-tab--active", isDep);
     els.tabDepartures.setAttribute("aria-selected", isDep ? "true" : "false");
+    els.tabDepartures.tabIndex = isDep ? 0 : -1;
     els.tabArrivals.classList.toggle("board-tab--active", !isDep);
     els.tabArrivals.setAttribute("aria-selected", !isDep ? "true" : "false");
+    els.tabArrivals.tabIndex = !isDep ? 0 : -1;
     els.tabDeparturesCount.textContent = String(depCount);
     els.tabArrivalsCount.textContent = String(arrCount);
     els.timeColLabel.textContent = isDep ? "GODZINA ODJAZDU" : "GODZINA PRZYJAZDU";
+    if (els.stationBoardPanel) {
+      els.stationBoardPanel.dataset.tab = isDep ? "departures" : "arrivals";
+    }
   }
 
   function compareBoardRows(a, b) {
@@ -989,35 +1210,98 @@
     return a.train.trainNumber.localeCompare(b.train.trainNumber, "pl", { numeric: true });
   }
 
+  function renderPagination(totalRows, visibleCount, mode) {
+    if (!els.boardPagination || !els.loadMoreBtn) {
+      return;
+    }
+    const remaining = totalRows - visibleCount;
+    const isExpanded = visibleCount > PAGE_STEP;
+    if (remaining <= 0 && !isExpanded) {
+      els.boardPagination.hidden = true;
+      return;
+    }
+
+    els.boardPagination.hidden = false;
+    if (remaining > 0) {
+      const nextBatch = Math.min(PAGE_STEP, remaining);
+      els.loadMoreBtn.hidden = false;
+      if (remaining > PAGE_STEP) {
+        els.loadMoreBtn.textContent =
+          `Pokaż kolejne ${nextBatch} ${pluralizeEvent(nextBatch, mode)} (zostało ${remaining})`;
+      } else if (remaining === 1) {
+        els.loadMoreBtn.textContent =
+          mode === "departures" ? "Pokaż ostatni odjazd" : "Pokaż ostatni przyjazd";
+      } else {
+        els.loadMoreBtn.textContent =
+          `Pokaż ostatnie ${remaining} ${pluralizeEvent(remaining, mode)}`;
+      }
+    } else {
+      els.loadMoreBtn.hidden = true;
+    }
+
+    if (els.showAllBtn) {
+      if (remaining > PAGE_STEP) {
+        els.showAllBtn.hidden = false;
+        els.showAllBtn.textContent = `Pokaż wszystkie (${totalRows})`;
+      } else {
+        els.showAllBtn.hidden = true;
+      }
+    }
+
+    if (els.collapseListBtn) {
+      els.collapseListBtn.hidden = !isExpanded;
+    }
+  }
+
   function renderStationBoard() {
     const doc = state.doc;
     if (!doc || !state.selectedRouteKey) {
-      els.stationBoardPanel.hidden = true;
-      els.stationPlaceholder.hidden = false;
+      if (els.overviewView) {
+        els.overviewView.hidden = false;
+      }
+      if (els.stationView) {
+        els.stationView.hidden = true;
+      }
       return;
     }
 
     const route = (doc.routes || []).find((r) => safeText(r.route_key, "") === state.selectedRouteKey);
     if (!route) {
-      els.stationBoardPanel.hidden = true;
-      els.stationPlaceholder.hidden = false;
+      if (els.overviewView) {
+        els.overviewView.hidden = false;
+      }
+      if (els.stationView) {
+        els.stationView.hidden = true;
+      }
       return;
     }
 
-    els.stationPlaceholder.hidden = true;
-    els.stationBoardPanel.hidden = false;
+    if (els.overviewView) {
+      els.overviewView.hidden = true;
+    }
+    if (els.stationView) {
+      els.stationView.hidden = false;
+    }
 
+    const nowMs = Date.now();
+    const horizonMs = nowMs + UPCOMING_WINDOW_MS;
+    const windowText = `${formatShortTimeMs(nowMs)}–${formatShortTimeMs(horizonMs)}`;
+    const dayEnded = isOperatingDateEnded(doc, nowMs);
     const threshold = getOnTimeThreshold(doc);
     const stationName = safeText(route.station_name, "Stacja");
     const metric = computeStationDepartureMetric(doc, route);
+
+    if (els.stationWindowPill) {
+      els.stationWindowPill.textContent = `Najbliższa godzina: ${windowText}`;
+    }
 
     els.selectedStationName.textContent = stationName;
     els.selectedStationMeta.textContent = metric.activeCount > 0 && metric.meanDelay !== null
       ? `Średnie opóźnienie aktualnych i przyszłych odjazdów: +${metric.meanDelay.toFixed(1)} min (${metric.activeCount} odjazdów)`
       : "Brak aktualnych lub przyszłych odjazdów w bieżącym zrzucie.";
 
-    const departures = getStationEvents(state.selectedRouteKey, "departures");
-    const arrivals = getStationEvents(state.selectedRouteKey, "arrivals");
+    const departures = getUpcomingStationEvents(doc, state.selectedRouteKey, "departures", nowMs);
+    const arrivals = getUpcomingStationEvents(doc, state.selectedRouteKey, "arrivals", nowMs);
     updateTabButtons(departures.length, arrivals.length);
     updateSortHeaders();
 
@@ -1029,9 +1313,6 @@
     for (const train of rawEvents) {
       const status = classifyBoardEvent(train, mode, threshold);
       if (state.problemOnly && status.severity < 2) {
-        continue;
-      }
-      if (state.hideScheduled && train.rawStatus === "Scheduled") {
         continue;
       }
       if (queryNorm) {
@@ -1049,62 +1330,104 @@
 
     rows.sort(compareBoardRows);
 
-    const modeLabel = mode === "departures" ? "odjazdów" : "przyjazdów";
-    els.routesCount.textContent = `${rows.length} / ${rawEvents.length} ${modeLabel}`;
+    const visibleRows = rows.slice(0, state.visibleLimit);
+    if (rows.length === 0) {
+      els.routesCount.textContent = `0 ${pluralizeEvent(0, mode)}`;
+    } else if (visibleRows.length < rows.length) {
+      els.routesCount.textContent =
+        `Pokazano ${visibleRows.length} z ${rows.length} ${pluralizeEvent(rows.length, mode)}`;
+    } else {
+      els.routesCount.textContent = `${rows.length} ${pluralizeEvent(rows.length, mode)}`;
+    }
 
     if (rows.length === 0) {
       const li = document.createElement("li");
       li.className = "board-empty";
-      li.textContent = rawEvents.length === 0
-        ? `Brak zarejestrowanych ${modeLabel} dla stacji ${stationName} w bieżącym dniu.`
-        : "Brak połączeń spełniających wybrane filtry.";
+      if (dayEnded) {
+        li.textContent =
+          `Brak nadchodzących ${pluralizeEvent(0, mode)} — opublikowane dane dotyczą ` +
+          `zakończonego dnia operacyjnego ${safeText(doc.operating_date)}.`;
+      } else if (rawEvents.length === 0) {
+        li.textContent =
+          `Brak nadchodzących ${pluralizeEvent(0, mode)} dla stacji ${stationName} ` +
+          `w najbliższej godzinie (${windowText}).`;
+      } else {
+        li.textContent = "Brak połączeń spełniających wybrane filtry.";
+      }
       els.routesList.replaceChildren(li);
+      renderPagination(0, 0, mode);
       return;
     }
 
     const scale = Math.max(15, ...rows.map((r) => r.status.eventDelay ?? 0));
     const fragment = document.createDocumentFragment();
+    let focusTarget = null;
 
-    for (const entry of rows) {
+    visibleRows.forEach((entry, index) => {
       const { train, status, time } = entry;
       const li = document.createElement("li");
       li.className = `board-row board-row--${status.tone}`;
+      if (state.pendingFocusIndex !== null && index === state.pendingFocusIndex) {
+        li.tabIndex = -1;
+        focusTarget = li;
+      }
 
-      // Column 1: Planned & actual/estimated time
+      // Column 1: Planned, actual/estimated time & relative ETA
       const colTime = document.createElement("div");
       colTime.className = "board-row__time";
       const timeMain = document.createElement("div");
       timeMain.className = "board-row__time-main";
 
-      const plannedText = time.plannedIso ? formatShortTime(time.plannedIso) : "—";
-      const actualText = time.actualIso ? formatShortTime(time.actualIso) : "";
+      const plannedText = time.plannedIso ? formatShortTime(time.plannedIso) : "";
+      const effectiveText = time.effectiveIso ? formatShortTime(time.effectiveIso) : "";
+      const primaryText = plannedText || effectiveText || "—";
+
       const plannedEl = document.createElement("span");
       plannedEl.className = "board-row__clock";
-      plannedEl.textContent = plannedText;
+      plannedEl.textContent = primaryText;
       timeMain.appendChild(plannedEl);
 
       if (
         !train.isCancelled &&
-        actualText &&
-        actualText !== plannedText &&
+        plannedText &&
+        effectiveText &&
+        effectiveText !== plannedText &&
         (status.eventDelay ?? 0) > 0
       ) {
         const actualEl = document.createElement("span");
         actualEl.className = `board-row__clock-actual tone-${status.tone === "bad" ? "bad" : "warn"}`;
-        actualEl.textContent = `→ ${actualText}`;
+        actualEl.textContent = `→ ${effectiveText}`;
         timeMain.appendChild(actualEl);
+      }
+
+      if (!train.isCancelled && time.effectiveMs !== null) {
+        const etaLabel = formatEtaLabel(time.effectiveMs, nowMs);
+        if (etaLabel) {
+          const diffMin = Math.max(0, Math.round((time.effectiveMs - nowMs) / 60000));
+          const etaEl = document.createElement("span");
+          etaEl.className = diffMin <= 10 ? "eta-pill eta-pill--soon" : "eta-pill";
+          etaEl.textContent = etaLabel;
+          timeMain.appendChild(etaEl);
+        }
       }
 
       const timeMeta = document.createElement("span");
       timeMeta.className = "board-row__time-meta";
       if (!time.plannedIso && !time.actualIso) {
         timeMeta.textContent = "Brak godziny w zapisie";
-      } else if (train.rawStatus === "Scheduled") {
-        timeMeta.textContent = mode === "departures" ? "Planowy odjazd" : "Planowy przyjazd";
-      } else if (train.rawStatus === "Completed") {
-        timeMeta.textContent = mode === "departures" ? "Odjazd zrealizowany" : "Przyjazd zrealizowany";
       } else if (train.isCancelled) {
         timeMeta.textContent = mode === "departures" ? "Odjazd odwołany" : "Przyjazd odwołany";
+      } else if (
+        time.plannedMs !== null &&
+        time.plannedMs < nowMs &&
+        time.effectiveMs !== null &&
+        time.effectiveMs >= nowMs
+      ) {
+        timeMeta.textContent = mode === "departures"
+          ? "Opóźniony — jeszcze nie odjechał"
+          : "Opóźniony — jeszcze nie przyjechał";
+      } else if (train.rawStatus === "Scheduled") {
+        timeMeta.textContent = mode === "departures" ? "Planowy odjazd" : "Planowy przyjazd";
       } else {
         timeMeta.textContent = mode === "departures" ? "Odjazd (plan / szac.)" : "Przyjazd (plan / szac.)";
       }
@@ -1167,7 +1490,7 @@
       } else if (train.rawStatus === "Scheduled") {
         delayText.textContent = (status.eventDelay ?? 0) > 0
           ? `+${Math.trunc(status.eventDelay)} min (prognoza)`
-          : "Kurs nierozpoczęty";
+          : "Planowo (0 min)";
       } else if (status.eventDelay === null) {
         delayText.textContent = "—";
       } else if (status.eventDelay === 0) {
@@ -1199,9 +1522,15 @@
 
       li.append(colTime, colTrain, colStatus);
       fragment.appendChild(li);
-    }
+    });
 
     els.routesList.replaceChildren(fragment);
+    renderPagination(rows.length, visibleRows.length, mode);
+
+    if (focusTarget) {
+      state.pendingFocusIndex = null;
+      focusTarget.focus();
+    }
   }
 
   /* ---------- Trend chart (inline SVG built with createElementNS) ---------- */
@@ -1344,6 +1673,18 @@
       state.doc = doc;
       state.trains = buildTrains(doc);
 
+      const urlSel = readUrlSelection();
+      if (urlSel.station) {
+        const exists = (doc.routes || []).some((r) => safeText(r.route_key, "") === urlSel.station);
+        if (exists) {
+          state.selectedRouteKey = urlSel.station;
+          state.stationTab = urlSel.tab;
+        } else {
+          state.selectedRouteKey = "";
+          writeUrlSelection("", "departures", { replace: true });
+        }
+      }
+
       renderTopBar(doc);
       renderStaleWarning(doc);
       renderKpis(doc);
@@ -1364,27 +1705,76 @@
     }
   }
 
+  function switchStationTab(tab) {
+    const normalized = tab === "arrivals" ? "arrivals" : "departures";
+    if (state.stationTab === normalized) {
+      return;
+    }
+    state.stationTab = normalized;
+    state.visibleLimit = PAGE_STEP;
+    state.pendingFocusIndex = null;
+    if (state.selectedRouteKey) {
+      writeUrlSelection(state.selectedRouteKey, normalized, { replace: true });
+    }
+    renderStationBoard();
+  }
+
   els.reloadBtn.addEventListener("click", () => {
     void loadStats();
   });
 
   els.tabDepartures.addEventListener("click", () => {
-    state.stationTab = "departures";
-    renderStationBoard();
+    switchStationTab("departures");
   });
 
   els.tabArrivals.addEventListener("click", () => {
-    state.stationTab = "arrivals";
-    renderStationBoard();
+    switchStationTab("arrivals");
   });
 
-  els.stationCloseBtn.addEventListener("click", () => {
-    state.selectedRouteKey = "";
-    if (state.doc) {
-      renderStationsGrid(state.doc);
-    }
-    renderStationBoard();
-  });
+  for (const tabBtn of [els.tabDepartures, els.tabArrivals]) {
+    tabBtn.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+        return;
+      }
+      event.preventDefault();
+      const nextTab = state.stationTab === "departures" ? "arrivals" : "departures";
+      switchStationTab(nextTab);
+      (nextTab === "departures" ? els.tabDepartures : els.tabArrivals).focus();
+    });
+  }
+
+  if (els.stationBackBtn) {
+    els.stationBackBtn.addEventListener("click", () => {
+      openOverview({ updateHistory: true, scrollTop: true });
+    });
+  }
+
+  if (els.loadMoreBtn) {
+    els.loadMoreBtn.addEventListener("click", () => {
+      state.pendingFocusIndex = state.visibleLimit;
+      state.visibleLimit += PAGE_STEP;
+      renderStationBoard();
+    });
+  }
+
+  if (els.showAllBtn) {
+    els.showAllBtn.addEventListener("click", () => {
+      state.pendingFocusIndex = state.visibleLimit;
+      state.visibleLimit = Number.MAX_SAFE_INTEGER;
+      renderStationBoard();
+    });
+  }
+
+  if (els.collapseListBtn) {
+    els.collapseListBtn.addEventListener("click", () => {
+      state.visibleLimit = PAGE_STEP;
+      state.pendingFocusIndex = null;
+      renderStationBoard();
+      if (els.stationBoardPanel) {
+        els.stationBoardPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  }
 
   els.trendSelect.addEventListener("change", () => {
     state.chartMetric = els.trendSelect.value;
@@ -1395,16 +1785,15 @@
 
   els.problemOnly.addEventListener("change", () => {
     state.problemOnly = els.problemOnly.checked;
-    renderStationBoard();
-  });
-
-  els.hideScheduled.addEventListener("change", () => {
-    state.hideScheduled = els.hideScheduled.checked;
+    state.visibleLimit = PAGE_STEP;
+    state.pendingFocusIndex = null;
     renderStationBoard();
   });
 
   els.trainSearch.addEventListener("input", () => {
     state.searchQuery = els.trainSearch.value;
+    state.visibleLimit = PAGE_STEP;
+    state.pendingFocusIndex = null;
     renderStationBoard();
   });
 
@@ -1420,9 +1809,33 @@
         state.sortBy = col;
         state.sortDir = SORT_DEFAULT_DIR[col] || "asc";
       }
+      state.visibleLimit = PAGE_STEP;
+      state.pendingFocusIndex = null;
       renderStationBoard();
     });
   }
+
+  window.addEventListener("popstate", () => {
+    if (!state.doc) {
+      return;
+    }
+    const sel = readUrlSelection();
+    if (sel.station) {
+      openStationView(sel.station, sel.tab, { updateHistory: false, scrollTop: false });
+    } else {
+      openOverview({ updateHistory: false, scrollTop: false });
+    }
+  });
+
+  window.setInterval(() => {
+    if (!state.doc || document.visibilityState === "hidden") {
+      return;
+    }
+    renderStationsGrid(state.doc);
+    if (state.selectedRouteKey) {
+      renderStationBoard();
+    }
+  }, LIVE_TICK_MS);
 
   void loadStats();
 })();

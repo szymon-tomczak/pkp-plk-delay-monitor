@@ -149,6 +149,12 @@ def test_status_cold_start_503_then_fresh_then_stale_if_error_zero_secrets(
     assert "super_secret_plk_key_123456" not in serialized
     assert "webhook_token" not in serialized
 
+    # Verify HTTP security headers
+    assert fresh_resp.headers["x-content-type-options"] == "nosniff"
+    assert fresh_resp.headers["x-frame-options"] == "DENY"
+    assert fresh_resp.headers["referrer-policy"] == "no-referrer"
+    assert fresh_resp.headers["cache-control"] == "no-store"
+
     # Health when fresh -> ok
     health_ok = client.get("/health")
     assert health_ok.status_code == 200

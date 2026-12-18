@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -104,6 +105,7 @@ CREATE TABLE IF NOT EXISTS sent_alerts (
     id                      INTEGER PRIMARY KEY AUTOINCREMENT,
     route_id                INTEGER NOT NULL REFERENCES tracked_routes(id) ON DELETE CASCADE,
     operating_date          TEXT NOT NULL,
+    course_key              TEXT NOT NULL DEFAULT '',
     alert_type              TEXT NOT NULL CHECK (alert_type IN ('delay', 'cancellation')),
     dedup_key               TEXT NOT NULL UNIQUE,
     threshold_minutes       INTEGER NOT NULL,
@@ -178,6 +180,8 @@ class StorageProtocol(Protocol):
         operating_date: str,
         alert_type: AlertType,
         now_utc_iso: str,
+        *,
+        course_key: str = "",
     ) -> bool: ...
     def record_sent_alert(
         self,
@@ -185,6 +189,12 @@ class StorageProtocol(Protocol):
         channel: str,
         delivery_status: str,
     ) -> None: ...
+    def prune_old_records(
+        self,
+        keep_days: int = 30,
+        *,
+        now_utc: datetime | None = None,
+    ) -> dict[str, int]: ...
     def get_poller_state(self, state_key: str) -> str | None: ...
     def set_poller_state(self, state_key: str, state_value: str) -> None: ...
     def delete_poller_state(self, state_key: str) -> None: ...
@@ -197,6 +207,7 @@ class SqliteStorage:
 
     def __init__(self, database_url: str) -> None:
         self._db_path = _sqlite_path_from_url(database_url)
+        self._lock = threading.RLock()
         self._conn = sqlite3.connect(
             self._db_path,
             isolation_level=None,
@@ -212,9 +223,29 @@ class SqliteStorage:
         return self._conn
 
     def initialize(self) -> None:
-        """Create schema tables and indexes idempotently, migrating legacy delay_snapshots."""
-        self._conn.executescript(_SCHEMA_DDL)
-        self._migrate_delay_snapshots_if_needed()
+        """Create schema tables and indexes idempotently, migrating legacy tables."""
+        with self._lock:
+            self._conn.executescript(_SCHEMA_DDL)
+            self._migrate_delay_snapshots_if_needed()
+            self._migrate_sent_alerts_if_needed()
+
+    def _migrate_sent_alerts_if_needed(self) -> None:
+        """Add course_key column and index to legacy sent_alerts tables without losing rows."""
+        cols = {
+            str(r["name"]) for r in self._conn.execute("PRAGMA table_info(sent_alerts);").fetchall()
+        }
+        if "course_key" not in cols:
+            self._conn.execute(
+                "ALTER TABLE sent_alerts ADD COLUMN course_key TEXT NOT NULL DEFAULT '';"
+            )
+        self._conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_sent_alerts_course_cooldown
+                ON sent_alerts (
+                    route_id, operating_date, course_key, alert_type, cooldown_until DESC
+                );
+            """
+        )
 
     def _migrate_delay_snapshots_if_needed(self) -> None:
         """Upgrade legacy delay_snapshots table to include (schedule_id, order_id) uniqueness
@@ -342,40 +373,39 @@ class SqliteStorage:
     def sync_tracked_routes(self, routes: list[TrackedRouteConfig]) -> None:
         """Idempotently upsert tracked_routes from config.yaml and deactivate removed ones."""
         now = utc_now_iso()
-        active_keys = [route.route_id for route in routes]
-        self._conn.execute("BEGIN IMMEDIATE;")
-        try:
-            for route in routes:
-                self._conn.execute(
-                    """
-                    INSERT INTO tracked_routes (
-                        route_key, train_number, carrier_code, station_id, station_name,
-                        schedule_id, order_id, is_active, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-                    ON CONFLICT (route_key) DO UPDATE SET
-                        train_number = excluded.train_number,
-                        carrier_code = excluded.carrier_code,
-                        station_id = excluded.station_id,
-                        station_name = excluded.station_name,
-                        schedule_id = excluded.schedule_id,
-                        order_id = excluded.order_id,
-                        is_active = 1,
-                        updated_at = excluded.updated_at;
-                    """,
-                    (
-                        route.route_id,
-                        route.train_number,
-                        route.carrier_code,
-                        route.station_id,
-                        route.station_name,
-                        route.schedule_id,
-                        route.order_id,
-                        now,
-                        now,
-                    ),
-                )
-            if active_keys:
-                active_set = set(active_keys)
+        active_set = {route.route_id for route in routes}
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE;")
+            try:
+                for route in routes:
+                    self._conn.execute(
+                        """
+                        INSERT INTO tracked_routes (
+                            route_key, train_number, carrier_code, station_id, station_name,
+                            schedule_id, order_id, is_active, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                        ON CONFLICT (route_key) DO UPDATE SET
+                            train_number = excluded.train_number,
+                            carrier_code = excluded.carrier_code,
+                            station_id = excluded.station_id,
+                            station_name = excluded.station_name,
+                            schedule_id = excluded.schedule_id,
+                            order_id = excluded.order_id,
+                            is_active = 1,
+                            updated_at = excluded.updated_at;
+                        """,
+                        (
+                            route.route_id,
+                            route.train_number,
+                            route.carrier_code,
+                            route.station_id,
+                            route.station_name,
+                            route.schedule_id,
+                            route.order_id,
+                            now,
+                            now,
+                        ),
+                    )
                 existing_active = [
                     str(row["route_key"])
                     for row in self._conn.execute(
@@ -392,10 +422,10 @@ class SqliteStorage:
                             """,
                             (now, stale_key),
                         )
-            self._conn.execute("COMMIT;")
-        except Exception:
-            self._conn.execute("ROLLBACK;")
-            raise
+                self._conn.execute("COMMIT;")
+            except Exception:
+                self._conn.execute("ROLLBACK;")
+                raise
 
     def _get_route_db_id(self, route_key: str) -> int:
         row = self._conn.execute(
@@ -412,55 +442,62 @@ class SqliteStorage:
         """
         schedule_id = snapshot.schedule_id or ""
         order_id = snapshot.order_id or ""
-        self._conn.execute("BEGIN IMMEDIATE;")
-        try:
-            route_db_id = self._get_route_db_id(snapshot.route_key)
-            self._conn.execute(
-                """
-                INSERT INTO delay_snapshots (
-                    route_id, operating_date, schedule_id, order_id,
-                    train_number, train_name, carrier_code, data_version,
-                    train_status, planned_arrival, actual_arrival, arrival_delay_minutes,
-                    planned_departure, actual_departure, departure_delay_minutes,
-                    effective_delay_minutes, recorded_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (route_id, operating_date, data_version, schedule_id, order_id)
-                DO UPDATE SET
-                    train_number = excluded.train_number,
-                    train_name = excluded.train_name,
-                    carrier_code = excluded.carrier_code,
-                    train_status = excluded.train_status,
-                    actual_arrival = excluded.actual_arrival,
-                    arrival_delay_minutes = excluded.arrival_delay_minutes,
-                    actual_departure = excluded.actual_departure,
-                    departure_delay_minutes = excluded.departure_delay_minutes,
-                    effective_delay_minutes = excluded.effective_delay_minutes,
-                    recorded_at = excluded.recorded_at;
-                """,
-                (
-                    route_db_id,
-                    snapshot.operating_date,
-                    schedule_id,
-                    order_id,
-                    snapshot.train_number,
-                    snapshot.train_name,
-                    snapshot.carrier_code,
-                    snapshot.data_version,
-                    snapshot.train_status.value,
-                    snapshot.planned_arrival,
-                    snapshot.actual_arrival,
-                    snapshot.arrival_delay_minutes,
-                    snapshot.planned_departure,
-                    snapshot.actual_departure,
-                    snapshot.departure_delay_minutes,
-                    snapshot.effective_delay_minutes,
-                    snapshot.recorded_at,
-                ),
-            )
-            self._conn.execute("COMMIT;")
-        except Exception:
-            self._conn.execute("ROLLBACK;")
-            raise
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE;")
+            try:
+                route_db_id = self._get_route_db_id(snapshot.route_key)
+                self._conn.execute(
+                    """
+                    INSERT INTO delay_snapshots (
+                        route_id, operating_date, schedule_id, order_id,
+                        train_number, train_name, carrier_code, data_version,
+                        train_status, planned_arrival, actual_arrival, arrival_delay_minutes,
+                        planned_departure, actual_departure, departure_delay_minutes,
+                        effective_delay_minutes, recorded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (route_id, operating_date, data_version, schedule_id, order_id)
+                    DO UPDATE SET
+                        train_number = excluded.train_number,
+                        train_name = excluded.train_name,
+                        carrier_code = excluded.carrier_code,
+                        train_status = excluded.train_status,
+                        planned_arrival = COALESCE(
+                            excluded.planned_arrival, delay_snapshots.planned_arrival
+                        ),
+                        actual_arrival = excluded.actual_arrival,
+                        arrival_delay_minutes = excluded.arrival_delay_minutes,
+                        planned_departure = COALESCE(
+                            excluded.planned_departure, delay_snapshots.planned_departure
+                        ),
+                        actual_departure = excluded.actual_departure,
+                        departure_delay_minutes = excluded.departure_delay_minutes,
+                        effective_delay_minutes = excluded.effective_delay_minutes,
+                        recorded_at = excluded.recorded_at;
+                    """,
+                    (
+                        route_db_id,
+                        snapshot.operating_date,
+                        schedule_id,
+                        order_id,
+                        snapshot.train_number,
+                        snapshot.train_name,
+                        snapshot.carrier_code,
+                        snapshot.data_version,
+                        snapshot.train_status.value,
+                        snapshot.planned_arrival,
+                        snapshot.actual_arrival,
+                        snapshot.arrival_delay_minutes,
+                        snapshot.planned_departure,
+                        snapshot.actual_departure,
+                        snapshot.departure_delay_minutes,
+                        snapshot.effective_delay_minutes,
+                        snapshot.recorded_at,
+                    ),
+                )
+                self._conn.execute("COMMIT;")
+            except Exception:
+                self._conn.execute("ROLLBACK;")
+                raise
 
     def get_latest_snapshots(
         self,
@@ -709,21 +746,25 @@ class SqliteStorage:
         operating_date: str,
         alert_type: AlertType,
         now_utc_iso: str,
+        *,
+        course_key: str = "",
     ) -> bool:
-        """Check if an active cooldown exists in sent_alerts."""
-        row = self._conn.execute(
-            """
-            SELECT 1
-            FROM sent_alerts sa
-            JOIN tracked_routes tr ON tr.id = sa.route_id
-            WHERE tr.route_key = ?
-              AND sa.operating_date = ?
-              AND sa.alert_type = ?
-              AND sa.cooldown_until > ?
-            LIMIT 1;
-            """,
-            (route_key, operating_date, alert_type.value, now_utc_iso),
-        ).fetchone()
+        """Check if an active cooldown exists in sent_alerts for the course."""
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT 1
+                FROM sent_alerts sa
+                JOIN tracked_routes tr ON tr.id = sa.route_id
+                WHERE tr.route_key = ?
+                  AND sa.operating_date = ?
+                  AND sa.course_key = ?
+                  AND sa.alert_type = ?
+                  AND sa.cooldown_until > ?
+                LIMIT 1;
+                """,
+                (route_key, operating_date, course_key, alert_type.value, now_utc_iso),
+            ).fetchone()
         return row is not None
 
     def record_sent_alert(
@@ -733,35 +774,85 @@ class SqliteStorage:
         delivery_status: str,
     ) -> None:
         """Persist a sent or failed alert delivery record."""
-        self._conn.execute("BEGIN IMMEDIATE;")
-        try:
-            route_db_id = self._get_route_db_id(event.route_key)
-            self._conn.execute(
-                """
-                INSERT INTO sent_alerts (
-                    route_id, operating_date, alert_type, dedup_key,
-                    threshold_minutes, observed_delay_minutes,
-                    channel, delivery_status, cooldown_until, sent_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (dedup_key) DO NOTHING;
-                """,
-                (
-                    route_db_id,
-                    event.operating_date,
-                    event.alert_type.value,
-                    event.dedup_key,
-                    event.threshold_minutes,
-                    event.observed_delay_minutes,
-                    channel,
-                    delivery_status,
-                    event.cooldown_until,
-                    event.sent_at,
-                ),
-            )
-            self._conn.execute("COMMIT;")
-        except Exception:
-            self._conn.execute("ROLLBACK;")
-            raise
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE;")
+            try:
+                route_db_id = self._get_route_db_id(event.route_key)
+                self._conn.execute(
+                    """
+                    INSERT INTO sent_alerts (
+                        route_id, operating_date, course_key, alert_type, dedup_key,
+                        threshold_minutes, observed_delay_minutes,
+                        channel, delivery_status, cooldown_until, sent_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (dedup_key) DO NOTHING;
+                    """,
+                    (
+                        route_db_id,
+                        event.operating_date,
+                        event.course_key,
+                        event.alert_type.value,
+                        event.dedup_key,
+                        event.threshold_minutes,
+                        event.observed_delay_minutes,
+                        channel,
+                        delivery_status,
+                        event.cooldown_until,
+                        event.sent_at,
+                    ),
+                )
+                self._conn.execute("COMMIT;")
+            except Exception:
+                self._conn.execute("ROLLBACK;")
+                raise
+
+    def prune_old_records(
+        self,
+        keep_days: int = 30,
+        *,
+        now_utc: datetime | None = None,
+    ) -> dict[str, int]:
+        """Delete operational rows older than ``keep_days`` to bound SQLite growth."""
+        if keep_days < 1:
+            raise ValueError("keep_days must be >= 1")
+        ref = now_utc or datetime.now(tz=UTC)
+        ref_utc = ref.replace(tzinfo=UTC) if ref.tzinfo is None else ref.astimezone(UTC)
+        cutoff_date = (ref_utc.date() - timedelta(days=keep_days)).isoformat()
+        cutoff_iso = (ref_utc - timedelta(days=keep_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        deleted: dict[str, int] = {}
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE;")
+            try:
+                cur_snaps = self._conn.execute(
+                    "DELETE FROM delay_snapshots WHERE operating_date < ?;",
+                    (cutoff_date,),
+                )
+                deleted["delay_snapshots"] = max(0, cur_snaps.rowcount)
+
+                cur_alerts = self._conn.execute(
+                    "DELETE FROM sent_alerts WHERE operating_date < ?;",
+                    (cutoff_date,),
+                )
+                deleted["sent_alerts"] = max(0, cur_alerts.rowcount)
+
+                cur_net = self._conn.execute(
+                    "DELETE FROM daily_network_stats WHERE operating_date < ?;",
+                    (cutoff_date,),
+                )
+                deleted["daily_network_stats"] = max(0, cur_net.rowcount)
+
+                cur_quota = self._conn.execute(
+                    "DELETE FROM quota_ledger WHERE updated_at < ?;",
+                    (cutoff_iso,),
+                )
+                deleted["quota_ledger"] = max(0, cur_quota.rowcount)
+
+                self._conn.execute("COMMIT;")
+            except Exception:
+                self._conn.execute("ROLLBACK;")
+                raise
+        return deleted
 
     def get_poller_state(self, state_key: str) -> str | None:
         """Read persisted poller_state value."""

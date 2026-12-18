@@ -7,7 +7,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -50,16 +50,43 @@ def is_daily_report_due(
     timezone_name: str,
     schedule_time: str,
     last_generated_date: str | None,
+    catchup_cutoff_hour: int = 2,
 ) -> str | None:
-    """Return local operating_date (YYYY-MM-DD) if daily report is due now, else None."""
+    """Return local operating_date (YYYY-MM-DD) if daily report is due now, else None.
+
+    Supports catching up a missed yesterday report during early-morning hours
+    ``00:00 .. catchup_cutoff_hour`` when the process was down across 23:15.
+    """
     local_dt = _ensure_utc(now_utc).astimezone(ZoneInfo(timezone_name))
-    today_str = local_dt.date().isoformat()
-    if last_generated_date == today_str:
-        return None
+    today = local_dt.date()
+    today_str = today.isoformat()
     target_time = parse_schedule_time(schedule_time)
     if local_dt.time() >= target_time:
-        return today_str
+        return None if last_generated_date == today_str else today_str
+    if local_dt.hour < catchup_cutoff_hour and last_generated_date is not None:
+        yesterday_str = (today - timedelta(days=1)).isoformat()
+        if last_generated_date < yesterday_str:
+            return yesterday_str
     return None
+
+
+def _collapse_unique_courses(
+    snapshots: Sequence[TrainSnapshot],
+) -> list[TrainSnapshot]:
+    """Keep only the latest snapshot per unique train course (consistent with site_export)."""
+    latest: dict[tuple[str, str, str, str], tuple[tuple[str, int], TrainSnapshot]] = {}
+    for idx, snap in enumerate(snapshots):
+        course_key = (
+            snap.route_key,
+            snap.operating_date,
+            snap.schedule_id or "",
+            snap.order_id or snap.train_number,
+        )
+        recency = (snap.recorded_at, idx)
+        current = latest.get(course_key)
+        if current is None or recency > current[0]:
+            latest[course_key] = (recency, snap)
+    return [entry[1] for entry in latest.values()]
 
 
 def aggregate_daily_stats(
@@ -72,46 +99,56 @@ def aggregate_daily_stats(
     network_stats: DailyNetworkStats | None = None,
     generated_at_utc: datetime | None = None,
 ) -> DailyStats:
-    """Aggregate delay_snapshots for operating_date into a DailyStats model."""
-    total_runs = len(snapshots)
+    """Aggregate delay_snapshots for operating_date into a unique-course DailyStats model."""
+    courses = _collapse_unique_courses(snapshots)
     on_time_runs = 0
     delayed_runs = 0
     cancelled_runs = 0
     non_cancelled_delays: list[int] = []
     grouped: dict[str, list[TrainSnapshot]] = defaultdict(list)
 
-    for snap in snapshots:
+    for snap in courses:
         grouped[snap.route_key].append(snap)
         if snap.train_status == TrainStatus.CANCELLED:
             cancelled_runs += 1
+        elif snap.train_status == TrainStatus.SCHEDULED:
+            continue
         else:
-            non_cancelled_delays.append(snap.effective_delay_minutes)
-            if snap.effective_delay_minutes <= on_time_threshold_minutes:
+            clamped_delay = max(0, snap.effective_delay_minutes)
+            non_cancelled_delays.append(clamped_delay)
+            if clamped_delay <= on_time_threshold_minutes:
                 on_time_runs += 1
             else:
                 delayed_runs += 1
 
-    punctuality_percent = round((on_time_runs / total_runs) * 100.0, 1) if total_runs > 0 else 0.0
+    evaluated_runs = on_time_runs + delayed_runs + cancelled_runs
+    total_runs = len(courses)
+    punctuality_percent = (
+        round((on_time_runs / evaluated_runs) * 100.0, 1) if evaluated_runs > 0 else 0.0
+    )
     mean_delay_minutes = (
         round(sum(non_cancelled_delays) / len(non_cancelled_delays), 2)
         if non_cancelled_delays
         else 0.0
     )
-    max_delay_minutes = max((s.effective_delay_minutes for s in snapshots), default=0)
+    max_delay_minutes = max(non_cancelled_delays, default=0)
 
     route_summaries: list[RouteDelaySummary] = []
     for route_key, group in grouped.items():
-        latest = group[-1]
+        ordered = sorted(group, key=lambda s: s.recorded_at)
+        latest = ordered[-1]
         group_non_cancelled = [
-            s.effective_delay_minutes for s in group if s.train_status != TrainStatus.CANCELLED
+            max(0, s.effective_delay_minutes)
+            for s in ordered
+            if s.train_status not in (TrainStatus.CANCELLED, TrainStatus.SCHEDULED)
         ]
         route_mean = (
             round(sum(group_non_cancelled) / len(group_non_cancelled), 2)
             if group_non_cancelled
             else 0.0
         )
-        route_max = max(s.effective_delay_minutes for s in group)
-        route_cancelled = sum(1 for s in group if s.train_status == TrainStatus.CANCELLED)
+        route_max = max(group_non_cancelled, default=0)
+        route_cancelled = sum(1 for s in ordered if s.train_status == TrainStatus.CANCELLED)
         route_summaries.append(
             RouteDelaySummary(
                 route_key=route_key,

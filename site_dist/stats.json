@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "demo_mode": true,
-  "generated_at_utc": "2026-12-18T09:22:43Z",
+  "generated_at_utc": "2026-12-18T17:37:06Z",
   "operating_date": "2026-12-18",
   "methodology": {
     "on_time_threshold_minutes": 5,
@@ -36,7 +36,7 @@
     "completed_count": 3780,
     "cancelled_count": 30,
     "partial_cancelled_count": 5,
-    "updated_at": "2026-12-17T23:06:57Z"
+    "updated_at": "2026-12-18T17:37:04Z"
   },
   "summary": {
     "unique_courses": 3,
@@ -65,7 +65,7 @@
       "carrier_code": null,
       "station_name": "Kraków Główny",
       "latest_status": "Running",
-      "last_recorded_at": "2026-12-17T23:06:57Z",
+      "last_recorded_at": "2026-12-18T17:37:04Z",
       "carriers": [
         "KMŁ"
       ],
@@ -74,8 +74,9 @@
       ],
       "arrivals_count": 1,
       "departures_count": 1,
-      "active_departures_count": 0,
-      "active_departures_mean_delay_minutes": null
+      "active_arrivals_count": 1,
+      "active_departures_count": 1,
+      "active_departures_mean_delay_minutes": 4.0
     },
     {
       "unique_courses": 0,
@@ -97,6 +98,7 @@
       "sample_trains": [],
       "arrivals_count": 0,
       "departures_count": 0,
+      "active_arrivals_count": 0,
       "active_departures_count": 0,
       "active_departures_mean_delay_minutes": null
     },
@@ -120,6 +122,7 @@
       "sample_trains": [],
       "arrivals_count": 0,
       "departures_count": 0,
+      "active_arrivals_count": 0,
       "active_departures_count": 0,
       "active_departures_mean_delay_minutes": null
     },
@@ -138,7 +141,7 @@
       "carrier_code": null,
       "station_name": "Krosno",
       "latest_status": "Cancelled",
-      "last_recorded_at": "2026-12-17T23:06:57Z",
+      "last_recorded_at": "2026-12-18T17:37:04Z",
       "carriers": [
         "PR"
       ],
@@ -147,6 +150,7 @@
       ],
       "arrivals_count": 1,
       "departures_count": 1,
+      "active_arrivals_count": 0,
       "active_departures_count": 0,
       "active_departures_mean_delay_minutes": null
     },
@@ -170,6 +174,7 @@
       "sample_trains": [],
       "arrivals_count": 0,
       "departures_count": 0,
+      "active_arrivals_count": 0,
       "active_departures_count": 0,
       "active_departures_mean_delay_minutes": null
     },
@@ -188,7 +193,7 @@
       "carrier_code": null,
       "station_name": "Warszawa Zachodnia",
       "latest_status": "Running",
-      "last_recorded_at": "2026-12-17T23:06:57Z",
+      "last_recorded_at": "2026-12-18T17:37:04Z",
       "carriers": [
         "IC"
       ],
@@ -197,8 +202,9 @@
       ],
       "arrivals_count": 1,
       "departures_count": 1,
-      "active_departures_count": 0,
-      "active_departures_mean_delay_minutes": null
+      "active_arrivals_count": 1,
+      "active_departures_count": 1,
+      "active_departures_mean_delay_minutes": 22.0
     }
   ],
   "trains": [
@@ -211,16 +217,16 @@
       "carrier_code": "PR",
       "status": "Cancelled",
       "delay_minutes": null,
-      "planned_arrival": "2026-12-17T09:00:00Z",
+      "planned_arrival": "2026-12-18T18:52:00Z",
       "actual_arrival": null,
       "arrival_delay_minutes": null,
-      "planned_departure": "2026-12-17T09:05:00Z",
+      "planned_departure": "2026-12-18T18:57:00Z",
       "actual_departure": null,
       "departure_delay_minutes": null,
       "is_delayed": false,
       "is_cancelled": true,
       "snapshots_count": 1,
-      "last_recorded_at": "2026-12-17T23:06:57Z"
+      "last_recorded_at": "2026-12-18T17:37:04Z"
     },
     {
       "course_id": "ST-33506:1300:9001300",
@@ -231,16 +237,16 @@
       "carrier_code": "IC",
       "status": "Running",
       "delay_minutes": 22,
-      "planned_arrival": "2026-12-17T07:30:00Z",
-      "actual_arrival": "2026-12-17T07:52:00Z",
+      "planned_arrival": "2026-12-18T17:22:00Z",
+      "actual_arrival": "2026-12-18T17:44:00Z",
       "arrival_delay_minutes": 22,
-      "planned_departure": "2026-12-17T07:35:00Z",
-      "actual_departure": "2026-12-17T07:57:00Z",
+      "planned_departure": "2026-12-18T17:27:00Z",
+      "actual_departure": "2026-12-18T17:49:00Z",
       "departure_delay_minutes": 22,
       "is_delayed": true,
       "is_cancelled": false,
       "snapshots_count": 1,
-      "last_recorded_at": "2026-12-17T23:06:57Z"
+      "last_recorded_at": "2026-12-18T17:37:04Z"
     },
     {
       "course_id": "ST-80416:3500:9003500",
@@ -251,16 +257,16 @@
       "carrier_code": "KMŁ",
       "status": "Running",
       "delay_minutes": 4,
-      "planned_arrival": "2026-12-17T08:10:00Z",
-      "actual_arrival": "2026-12-17T08:14:00Z",
+      "planned_arrival": "2026-12-18T18:02:00Z",
+      "actual_arrival": "2026-12-18T18:06:00Z",
       "arrival_delay_minutes": 4,
-      "planned_departure": "2026-12-17T08:15:00Z",
-      "actual_departure": "2026-12-17T08:19:00Z",
+      "planned_departure": "2026-12-18T18:07:00Z",
+      "actual_departure": "2026-12-18T18:11:00Z",
       "departure_delay_minutes": 4,
       "is_delayed": false,
       "is_cancelled": false,
       "snapshots_count": 1,
-      "last_recorded_at": "2026-12-17T23:06:57Z"
+      "last_recorded_at": "2026-12-18T17:37:04Z"
     }
   ],
   "history": [

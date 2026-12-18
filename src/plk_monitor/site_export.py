@@ -16,6 +16,7 @@ import json
 import os
 import sqlite3
 import sys
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -94,6 +95,7 @@ class RouteStats(Aggregate):
     sample_trains: list[str] = Field(default_factory=list)
     arrivals_count: int = Field(default=0, ge=0)
     departures_count: int = Field(default=0, ge=0)
+    active_arrivals_count: int = Field(default=0, ge=0)
     active_departures_count: int = Field(default=0, ge=0)
     active_departures_mean_delay_minutes: float | None = None
 
@@ -213,21 +215,29 @@ def _collapse_courses(
 ) -> tuple[dict[tuple[str, str, str, str], _SnapshotRow], dict[tuple[str, str, str, str], int]]:
     latest: dict[tuple[str, str, str, str], _SnapshotRow] = {}
     counts: dict[tuple[str, str, str, str], int] = {}
-    planned_arrivals: dict[tuple[str, str, str, str], str] = {}
-    planned_departures: dict[tuple[str, str, str, str], str] = {}
+    planned_arrivals: dict[tuple[str, str, str, str], tuple[tuple[str, int], str]] = {}
+    planned_departures: dict[tuple[str, str, str, str], tuple[tuple[str, int], str]] = {}
     for row in rows:
         key = row.course_key
         counts[key] = counts.get(key, 0) + 1
         if row.planned_arrival:
-            planned_arrivals[key] = row.planned_arrival
+            prev_pa = planned_arrivals.get(key)
+            if prev_pa is None or row.recency > prev_pa[0]:
+                planned_arrivals[key] = (row.recency, row.planned_arrival)
         if row.planned_departure:
-            planned_departures[key] = row.planned_departure
+            prev_pd = planned_departures.get(key)
+            if prev_pd is None or row.recency > prev_pd[0]:
+                planned_departures[key] = (row.recency, row.planned_departure)
         current = latest.get(key)
         if current is None or row.recency > current.recency:
             latest[key] = row
     for key, course in list(latest.items()):
-        pa = course.planned_arrival or planned_arrivals.get(key)
-        pd = course.planned_departure or planned_departures.get(key)
+        pa = course.planned_arrival or (
+            planned_arrivals[key][1] if key in planned_arrivals else None
+        )
+        pd = course.planned_departure or (
+            planned_departures[key][1] if key in planned_departures else None
+        )
         if pa != course.planned_arrival or pd != course.planned_departure:
             latest[key] = _SnapshotRow(
                 row_id=course.row_id,
@@ -290,18 +300,31 @@ def _aggregate(rows: Sequence[_SnapshotRow], threshold: int) -> Aggregate:
 def _route_departure_stats(
     latest_courses: Sequence[_SnapshotRow],
     now_utc: datetime,
-) -> tuple[int, int, int, float | None]:
+) -> tuple[int, int, int, int, float | None]:
     """Compute arrivals/departures counts and mean delay of current & future departures."""
     arrivals_count = 0
     departures_count = 0
+    active_arrivals_count = 0
     active_dep_delays: list[int] = []
     cutoff = now_utc - timedelta(minutes=_ACTIVE_DEPARTURE_GRACE_MINUTES)
+    horizon = now_utc + timedelta(minutes=60)
 
     for course in latest_courses:
         has_arrival = bool(course.planned_arrival or course.actual_arrival)
         has_departure = bool(course.planned_departure or course.actual_departure)
         if has_arrival:
             arrivals_count += 1
+            if course.status != _COMPLETED:
+                arr_delay = max(0, course.arrival_delay_minutes)
+                actual_arr_dt = _parse_utc_iso(course.actual_arrival)
+                planned_arr_dt = _parse_utc_iso(course.planned_arrival)
+                effective_arr = actual_arr_dt or (
+                    planned_arr_dt + timedelta(minutes=arr_delay)
+                    if planned_arr_dt is not None
+                    else None
+                )
+                if effective_arr is not None and now_utc <= effective_arr <= horizon:
+                    active_arrivals_count += 1
         if has_departure:
             departures_count += 1
         if not has_departure or course.status in (_CANCELLED, _COMPLETED):
@@ -319,7 +342,13 @@ def _route_departure_stats(
     mean_dep_delay = (
         round(sum(active_dep_delays) / len(active_dep_delays), 2) if active_dep_delays else None
     )
-    return arrivals_count, departures_count, len(active_dep_delays), mean_dep_delay
+    return (
+        arrivals_count,
+        departures_count,
+        active_arrivals_count,
+        len(active_dep_delays),
+        mean_dep_delay,
+    )
 
 
 def _build_train_courses(
@@ -380,7 +409,14 @@ def _build_train_courses(
     return [entry[3] for entry in selected]
 
 
+_ALLOWED_PRAGMA_TABLES: frozenset[str] = frozenset(
+    {"delay_snapshots", "tracked_routes", "daily_network_stats", "sent_alerts"}
+)
+
+
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    if table_name not in _ALLOWED_PRAGMA_TABLES:
+        raise ValueError(f"Unsupported SQLite table for schema inspection: {table_name!r}")
     rows = conn.execute(f"PRAGMA table_info({table_name});").fetchall()
     return {str(r[1]) for r in rows}
 
@@ -577,8 +613,8 @@ def build_site_stats(
         sample_trains = sorted({c.train_number for c in latest_courses.values() if c.train_number})[
             :8
         ]
-        arr_count, dep_count, active_dep_count, active_dep_mean = _route_departure_stats(
-            list(latest_courses.values()), generated
+        arr_count, dep_count, active_arr_count, active_dep_count, active_dep_mean = (
+            _route_departure_stats(list(latest_courses.values()), generated)
         )
         routes.append(
             RouteStats(
@@ -593,6 +629,7 @@ def build_site_stats(
                 sample_trains=sample_trains,
                 arrivals_count=arr_count,
                 departures_count=dep_count,
+                active_arrivals_count=active_arr_count,
                 active_departures_count=active_dep_count,
                 active_departures_mean_delay_minutes=active_dep_mean,
             )
@@ -667,10 +704,23 @@ def _open_read_only(db_file: Path) -> sqlite3.Connection:
 
 def _write_json_atomic(output_path: Path, payload: dict[str, Any]) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = output_path.with_name(output_path.name + ".tmp")
-    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-    tmp_path.write_bytes(text.encode("utf-8"))
-    os.replace(tmp_path, output_path)
+    text = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=output_path.parent,
+            prefix=f".{output_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(text)
+        os.replace(tmp_path, output_path)
+    except Exception:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def export_site_stats(

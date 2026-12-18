@@ -31,6 +31,8 @@ _SAFE_SNAPSHOT_FIELDS: frozenset[str] = frozenset(
     {
         "route_key",
         "train_number",
+        "train_name",
+        "carrier_code",
         "station_id",
         "station_name",
         "operating_date",
@@ -131,6 +133,17 @@ def create_app(
         openapi_url=openapi_url,
     )
     utc_now = now_fn or (lambda: datetime.now(tz=UTC))
+
+    @app.middleware("http")
+    async def _security_headers_middleware(
+        request: Request, call_next: Callable[[Request], Any]
+    ) -> Any:
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Cache-Control", "no-store")
+        return response
 
     @app.exception_handler(Exception)
     async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:

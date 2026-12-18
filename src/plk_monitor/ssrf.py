@@ -89,6 +89,7 @@ def validate_url_static(
     raw_url: str,
     *,
     allowed_schemes: frozenset[str] = frozenset({"https"}),
+    allowed_ports: frozenset[int] | None = None,
 ) -> tuple[str, str, int, str]:
     """Validate URL scheme, credentials, port, and static hostname/IP rules without DNS."""
     if not isinstance(raw_url, str):
@@ -96,8 +97,8 @@ def validate_url_static(
     cleaned = raw_url.strip()
     if not cleaned:
         raise SsrfBlockedError("URL must not be empty")
-    if any(ch in cleaned for ch in ("\r", "\n", "\t", "\x00")):
-        raise SsrfBlockedError("URL contains prohibited control characters")
+    if any(ch in cleaned for ch in ("\r", "\n", "\t", "\x00", "\\")):
+        raise SsrfBlockedError("URL contains prohibited control or backslash characters")
 
     parsed = urlsplit(cleaned)
     scheme = parsed.scheme.lower()
@@ -118,6 +119,8 @@ def validate_url_static(
     except ValueError as exc:
         raise SsrfBlockedError("URL contains an invalid port") from exc
     port = explicit_port if explicit_port is not None else (443 if scheme == "https" else 80)
+    if allowed_ports is not None and port not in allowed_ports:
+        raise SsrfBlockedError(f"Target port {port} is not allowed by SSRF guard")
 
     if hostname in _BLOCKED_HOSTNAMES or hostname.endswith(_BLOCKED_HOST_SUFFIXES):
         raise SsrfBlockedError(f"Target hostname {hostname!r} is blocked by SSRF guard")
@@ -142,12 +145,14 @@ def resolve_and_pin_url(
     raw_url: str,
     *,
     allowed_schemes: frozenset[str] = frozenset({"https"}),
+    allowed_ports: frozenset[int] | None = None,
     getaddrinfo_fn: GetAddrInfoFn | None = None,
 ) -> ValidatedTarget:
     """Resolve hostname via DNS, validate every returned IP, and pin one IP literal."""
     scheme, hostname, port, path_and_query = validate_url_static(
         raw_url,
         allowed_schemes=allowed_schemes,
+        allowed_ports=allowed_ports,
     )
     resolver = getaddrinfo_fn or socket.getaddrinfo
 
@@ -204,12 +209,14 @@ def validate_outbound_url(
     raw_url: str,
     *,
     allowed_schemes: frozenset[str] = frozenset({"https"}),
+    allowed_ports: frozenset[int] | None = None,
     getaddrinfo_fn: GetAddrInfoFn | None = None,
 ) -> ValidatedTarget:
     """Validate and resolve an outbound URL against SSRF rules."""
     return resolve_and_pin_url(
         raw_url,
         allowed_schemes=allowed_schemes,
+        allowed_ports=allowed_ports,
         getaddrinfo_fn=getaddrinfo_fn,
     )
 

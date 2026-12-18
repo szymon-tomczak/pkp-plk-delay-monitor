@@ -194,3 +194,19 @@ def test_cli_blocks_extra_file_with_nonzero_exit(
     code = main(["--site-dir", str(site_dir), "--dry-run"])
     assert code == 1
     assert "unexpected entries" in capsys.readouterr().err
+
+
+def test_validate_site_dir_blocks_unexpected_stats_top_level_keys(tmp_path: Path) -> None:
+    site_dir = _create_valid_site_dir(tmp_path / "site_dist")
+    payload = json.loads((site_dir / "stats.json").read_text(encoding="utf-8"))
+    payload["plk_api_key"] = "should_never_be_published"
+    (site_dir / "stats.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(SitePublishError, match="unexpected top-level keys"):
+        validate_site_dir(site_dir)
+
+
+def test_publish_site_blocks_dash_prefixed_remote_url(tmp_path: Path) -> None:
+    site_dir = _create_valid_site_dir(tmp_path / "site_dist")
+    with pytest.raises(SitePublishError, match="must not start with '-'"):
+        publish_site(site_dir, remote_url="--upload-pack=evil", repo_dir=tmp_path, dry_run=True)

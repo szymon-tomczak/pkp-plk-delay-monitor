@@ -6,7 +6,7 @@ import json
 import logging
 import re
 from collections.abc import Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -102,6 +102,24 @@ def _safe_int(value: Any, default: int = 0, *, minimum: int | None = None) -> in
     if minimum is not None and result < minimum:
         return minimum
     return result
+
+
+def _safe_bool(value: Any, default: bool = False) -> bool:
+    """Parse JSON booleans safely without treating strings like 'false' or '0' as True."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        norm = value.strip().lower()
+        if norm in {"true", "1", "yes", "y"}:
+            return True
+        if norm in {"false", "0", "no", "n", ""}:
+            return False
+        return default
+    return bool(value)
 
 
 def _map_train_status(
@@ -236,10 +254,11 @@ def parse_operations_response(
     page = _safe_int(
         pagination.get("page") if "page" in pagination else pagination.get("p"), 1, minimum=1
     )
-    has_next_page = bool(
+    has_next_page = _safe_bool(
         pagination.get("hasNextPage")
         if "hasNextPage" in pagination
-        else pagination.get("hn", False)
+        else pagination.get("hn", False),
+        False,
     )
 
     raw_stations = payload.get("stations")
@@ -325,8 +344,9 @@ def parse_operations_response(
                     else (route_meta.carrier_code if route_meta else None)
                 )
 
-                is_cancelled_flag = bool(
-                    st.get("isCancelled") if "isCancelled" in st else st.get("cn", False)
+                is_cancelled_flag = _safe_bool(
+                    st.get("isCancelled") if "isCancelled" in st else st.get("cn", False),
+                    False,
                 )
                 status, is_cancelled = _map_train_status(
                     raw_train_status,
@@ -389,7 +409,7 @@ def parse_operations_response(
                 continue
             if station_filter and station_id not in station_filter:
                 continue
-            is_cancelled_flag = bool(item.get("isCancelled", False))
+            is_cancelled_flag = _safe_bool(item.get("isCancelled", False), False)
             status, is_cancelled = _map_train_status(
                 item.get("status"),
                 station_cancelled=is_cancelled_flag,
@@ -755,11 +775,13 @@ class MockPlkApiClient:
         tracked_routes: list[TrackedRouteConfig] | None = None,
         scenario: str = "delayed",
         operating_date: date | None = None,
+        reference_now_local: datetime | None = None,
     ) -> None:
         self._fixtures_dir = fixtures_dir
         self._tracked_routes = tracked_routes or []
         self._scenario = scenario
         self._operating_date = operating_date
+        self._reference_now_local = reference_now_local
         self._version_calls = 0
 
     def _read_json(self, filename: str) -> Any:
@@ -801,12 +823,46 @@ class MockPlkApiClient:
             tracked_routes=self._tracked_routes,
             station_filter=station_filter,
         )
-        if self._operating_date is None:
+        if self._operating_date is None and self._reference_now_local is None:
             return parsed
-        updated_ops = [
-            op.model_copy(update={"operating_date": self._operating_date})
-            for op in parsed.operations
-        ]
+
+        def _shift_dt(dt: datetime | None, delta: timedelta) -> datetime | None:
+            return dt + delta if dt is not None else None
+
+        target_date = (
+            self._operating_date
+            if self._operating_date is not None
+            else (
+                self._reference_now_local.date() if self._reference_now_local is not None else None
+            )
+        )
+        anchor_local = datetime(2026, 12, 17, 8, 45, 0)
+        ref_naive = (
+            self._reference_now_local.replace(tzinfo=None, second=0, microsecond=0)
+            if self._reference_now_local is not None
+            else None
+        )
+
+        updated_ops: list[TrainOperationRecord] = []
+        for op in parsed.operations:
+            if ref_naive is not None:
+                delta = ref_naive - anchor_local
+                op_date = target_date or ref_naive.date()
+            else:
+                assert target_date is not None
+                delta = timedelta(days=(target_date - op.operating_date).days)
+                op_date = target_date
+            updated_ops.append(
+                op.model_copy(
+                    update={
+                        "operating_date": op_date,
+                        "planned_arrival_local": _shift_dt(op.planned_arrival_local, delta),
+                        "actual_arrival_local": _shift_dt(op.actual_arrival_local, delta),
+                        "planned_departure_local": _shift_dt(op.planned_departure_local, delta),
+                        "actual_departure_local": _shift_dt(op.actual_departure_local, delta),
+                    }
+                )
+            )
         return parsed.model_copy(update={"operations": updated_ops})
 
     async def fetch_daily_statistics(self, operating_date: date) -> DailyNetworkStats | None:
