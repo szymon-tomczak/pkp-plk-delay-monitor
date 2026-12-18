@@ -1,4 +1,4 @@
-"""Unit tests for DailyReportGenerator (23:15 Europe/Warsaw, 1200x675 PNG, <=280 tweet, JSON)."""
+"""Unit tests for DailyReportGenerator (23:15 Europe/Warsaw, JSON summary)."""
 
 from __future__ import annotations
 
@@ -6,20 +6,14 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from PIL import Image
-
 from plk_monitor.api_contract import MockPlkApiClient
 from plk_monitor.config import Settings, TrackedRouteConfig
 from plk_monitor.daily_stats import (
-    CARD_HEIGHT,
-    CARD_WIDTH,
-    MAX_TWEET_LENGTH,
     DailyReportGenerator,
     aggregate_daily_stats,
-    format_tweet,
     is_daily_report_due,
 )
-from plk_monitor.models import DailyNetworkStats, TrainSnapshot, TrainStatus
+from plk_monitor.models import TrainSnapshot, TrainStatus
 from plk_monitor.quota import DualWindowBudgeter, RequestPurpose
 from plk_monitor.storage import SqliteStorage
 
@@ -150,36 +144,6 @@ def test_aggregate_empty_snapshots() -> None:
     assert stats.mean_delay_minutes == 0.0
     assert stats.max_delay_minutes == 0
     assert stats.top_delayed_routes == []
-    tweet = format_tweet(stats)
-    assert len(tweet) <= MAX_TWEET_LENGTH
-
-
-def test_format_tweet_always_within_280_chars() -> None:
-    stats = aggregate_daily_stats(
-        [
-            TrainSnapshot(
-                route_key="LONG-ROUTE-01",
-                train_number="EIP 12345678901234567890",
-                station_id="33506",
-                station_name="A" * 120,
-                operating_date="2026-12-17",
-                data_version="dv-1",
-                train_status=TrainStatus.RUNNING,
-                effective_delay_minutes=145,
-                recorded_at="2026-12-17T12:00:00Z",
-            )
-        ],
-        operating_date="2026-12-17",
-        network_stats=DailyNetworkStats(
-            operating_date=datetime(2026, 12, 17, tzinfo=UTC).date(),
-            total_trains=4200,
-            cancelled_count=30,
-        ),
-    )
-    tweet = format_tweet(stats)
-    assert len(tweet) <= MAX_TWEET_LENGTH
-    assert "2026-12-17" in tweet
-    assert "#PKPPLK" in tweet
 
 
 def test_is_daily_report_due_europe_warsaw_schedule() -> None:
@@ -219,7 +183,7 @@ def test_is_daily_report_due_europe_warsaw_schedule() -> None:
     )
 
 
-async def test_daily_report_generator_creates_png_tweet_and_json(
+async def test_daily_report_generator_creates_json_only(
     tmp_path: Path,
     temp_db: SqliteStorage,
     project_root: Path,
@@ -249,8 +213,8 @@ async def test_daily_report_generator_creates_png_tweet_and_json(
 
     assert artifacts.output_dir == settings.DAILY_STATS_OUTPUT_DIR / "2026-12-17"
     assert artifacts.stats_path.exists()
-    assert artifacts.tweet_path.exists()
-    assert artifacts.card_path.exists()
+    assert not (artifacts.output_dir / "tweet.txt").exists()
+    assert not (artifacts.output_dir / "summary_card.png").exists()
 
     # Validate stats.json
     parsed_json = json.loads(artifacts.stats_path.read_text(encoding="utf-8"))
@@ -263,15 +227,3 @@ async def test_daily_report_generator_creates_png_tweet_and_json(
     assert parsed_json["quota_used_today"] == 2
     assert parsed_json["quota_cap_daily"] == 900
     assert parsed_json["network_stats"]["total_trains"] == 4200
-
-    # Validate tweet.txt <= 280 chars
-    tweet_content = artifacts.tweet_path.read_text(encoding="utf-8").strip()
-    assert 0 < len(tweet_content) <= MAX_TWEET_LENGTH
-    assert "50.0%" in tweet_content
-    assert "IC 1300" in tweet_content
-
-    # Validate 1200x675 RGB PNG
-    with Image.open(artifacts.card_path) as img:
-        assert img.format == "PNG"
-        assert img.mode == "RGB"
-        assert img.size == (CARD_WIDTH, CARD_HEIGHT)

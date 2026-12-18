@@ -663,7 +663,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--generate-daily-report",
         action="store_true",
-        help="Generate daily Twitter summary artifacts and exit.",
+        help="Generate daily JSON summary artifacts and exit.",
     )
     return parser
 

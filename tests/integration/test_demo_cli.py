@@ -12,10 +12,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
-from PIL import Image
 
 from plk_monitor.config import Settings, TrackedRouteConfig
-from plk_monitor.daily_stats import CARD_HEIGHT, CARD_WIDTH, MAX_TWEET_LENGTH
 from plk_monitor.main import create_asgi_app
 
 
@@ -55,12 +53,10 @@ def test_demo_cli_once_and_generate_daily_report_e2e(
     today_warsaw = datetime.now(tz=ZoneInfo("Europe/Warsaw")).date().isoformat()
     day_dir = output_dir / today_warsaw
     stats_path = day_dir / "stats.json"
-    tweet_path = day_dir / "tweet.txt"
-    card_path = day_dir / "summary_card.png"
 
     assert stats_path.exists()
-    assert tweet_path.exists()
-    assert card_path.exists()
+    assert not (day_dir / "tweet.txt").exists()
+    assert not (day_dir / "summary_card.png").exists()
 
     stats = json.loads(stats_path.read_text(encoding="utf-8"))
     assert stats["operating_date"] == today_warsaw
@@ -70,15 +66,6 @@ def test_demo_cli_once_and_generate_daily_report_e2e(
     assert stats["cancelled_runs"] == 1
     assert stats["max_delay_minutes"] == 22
     assert stats["quota_used_today"] >= 2
-
-    tweet_text = tweet_path.read_text(encoding="utf-8").strip()
-    assert 0 < len(tweet_text) <= MAX_TWEET_LENGTH
-    assert "IC 1300" in tweet_text
-
-    with Image.open(card_path) as img:
-        assert img.format == "PNG"
-        assert img.mode == "RGB"
-        assert img.size == (CARD_WIDTH, CARD_HEIGHT)
 
 
 def test_check_config_fails_fast_with_exit_2_on_placeholder_key(

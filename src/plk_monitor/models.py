@@ -172,7 +172,7 @@ class RouteDelaySummary(BaseModel):
 
 
 class DailyStats(BaseModel):
-    """Aggregated daily punctuality report for tweet.txt, summary_card.png, and stats.json."""
+    """Aggregated daily punctuality report for stats.json."""
 
     model_config = ConfigDict(frozen=True)
 
