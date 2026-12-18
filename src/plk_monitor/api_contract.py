@@ -509,6 +509,108 @@ def parse_statistics_response(
     )
 
 
+def _extract_schedule_station_dict(payload: dict[str, Any]) -> dict[str, str]:
+    """Extract {station_id: station_name} from /api/v1/schedules dictionaries payload."""
+    station_map: dict[str, str] = {}
+
+    def _ingest(raw: Any) -> None:
+        if isinstance(raw, dict):
+            for key, val in raw.items():
+                if isinstance(val, str) and val.strip():
+                    station_map[str(key).strip()] = val.strip()
+                elif isinstance(val, dict):
+                    name = val.get("name") or val.get("stationName") or val.get("nm")
+                    if isinstance(name, str) and name.strip():
+                        station_map[str(key).strip()] = name.strip()
+        elif isinstance(raw, list):
+            for entry in raw:
+                if not isinstance(entry, dict):
+                    continue
+                sid = (
+                    entry.get("id")
+                    if "id" in entry
+                    else (entry.get("stationId") if "stationId" in entry else entry.get("sid"))
+                )
+                name = (
+                    entry.get("name")
+                    or entry.get("stationName")
+                    or entry.get("nm")
+                    or entry.get("sn")
+                )
+                if sid is not None and isinstance(name, str) and name.strip():
+                    station_map[str(sid).strip()] = name.strip()
+
+    _ingest(payload.get("stations"))
+    for dict_key in ("dictionaries", "dict"):
+        nested = payload.get(dict_key)
+        if isinstance(nested, dict):
+            _ingest(nested.get("stations"))
+            _ingest(nested.get("st"))
+    return station_map
+
+
+def _resolve_station_stop_name(
+    stop: dict[str, Any],
+    station_map: dict[str, str],
+) -> str | None:
+    for key in ("stationName", "name", "sn", "nm"):
+        val = stop.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    for id_key in ("stationId", "sid", "id"):
+        raw_id = stop.get(id_key)
+        if raw_id is not None:
+            mapped = station_map.get(str(raw_id).strip())
+            if mapped:
+                return mapped
+    return None
+
+
+def _extract_route_endpoints(
+    route: dict[str, Any],
+    station_map: dict[str, str],
+) -> tuple[str | None, str | None]:
+    raw_stations = route.get("stations") if "stations" in route else route.get("st")
+    origin: str | None = None
+    destination: str | None = None
+
+    if isinstance(raw_stations, list):
+        valid_stops = [st for st in raw_stations if isinstance(st, dict)]
+        if len(valid_stops) >= 2:
+            order_keys = ("orderNumber", "order", "sequence", "lp", "on")
+
+            def _stop_sort_key(indexed: tuple[int, dict[str, Any]]) -> tuple[int, int]:
+                idx, st = indexed
+                for ok in order_keys:
+                    raw_ord = st.get(ok)
+                    if isinstance(raw_ord, int) and not isinstance(raw_ord, bool):
+                        return (raw_ord, idx)
+                return (idx, idx)
+
+            ordered = [st for _, st in sorted(enumerate(valid_stops), key=_stop_sort_key)]
+            origin = _resolve_station_stop_name(ordered[0], station_map)
+            destination = _resolve_station_stop_name(ordered[-1], station_map)
+
+    if origin is None:
+        for key in ("originStationName", "startStationName", "originStation", "startStation"):
+            val = route.get(key)
+            if isinstance(val, str) and val.strip():
+                origin = val.strip()
+                break
+    if destination is None:
+        for key in (
+            "destinationStationName",
+            "endStationName",
+            "destinationStation",
+            "endStation",
+        ):
+            val = route.get(key)
+            if isinstance(val, str) and val.strip():
+                destination = val.strip()
+                break
+    return origin, destination
+
+
 def parse_schedules_response(payload: Any) -> list[ScheduleTrainMeta]:
     """Parse GET /api/v1/schedules (full or shortened) into train metadata records."""
     if not isinstance(payload, dict):
@@ -520,6 +622,7 @@ def parse_schedules_response(payload: Any) -> list[ScheduleTrainMeta]:
     if not isinstance(raw_routes, list):
         return []
 
+    station_map = _extract_schedule_station_dict(payload)
     items: list[ScheduleTrainMeta] = []
     for route in raw_routes:
         if not isinstance(route, dict):
@@ -585,6 +688,8 @@ def parse_schedules_response(payload: Any) -> list[ScheduleTrainMeta]:
         else:
             train_number = f"TRN {schedule_id}"
 
+        origin_station, destination_station = _extract_route_endpoints(route, station_map)
+
         items.append(
             ScheduleTrainMeta(
                 schedule_id=schedule_id,
@@ -593,6 +698,8 @@ def parse_schedules_response(payload: Any) -> list[ScheduleTrainMeta]:
                 train_name=train_name,
                 carrier_code=carrier_code,
                 commercial_category=commercial_category,
+                origin_station=origin_station,
+                destination_station=destination_station,
             )
         )
     return items
@@ -741,8 +848,8 @@ class LivePlkApiClient:
         params: dict[str, Any] = {
             "dateFrom": (operating_date - timedelta(days=1)).isoformat(),
             "dateTo": operating_date.isoformat(),
-            "fullRoute": "false",
-            "dictionaries": "false",
+            "fullRoute": "true",
+            "dictionaries": "true",
             "withCompositions": "false",
         }
         if stations:

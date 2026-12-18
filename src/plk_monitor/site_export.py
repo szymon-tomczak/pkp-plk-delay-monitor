@@ -111,6 +111,8 @@ class TrainCourseStats(BaseModel):
     train_number: str
     train_name: str | None = None
     carrier_code: str | None = None
+    origin_station: str | None = None
+    destination_station: str | None = None
     status: str
     delay_minutes: int | None
     planned_arrival: str | None = None
@@ -183,6 +185,8 @@ class _SnapshotRow:
     planned_departure: str | None = None
     actual_departure: str | None = None
     departure_delay_minutes: int = 0
+    origin_station: str | None = None
+    destination_station: str | None = None
 
     @property
     def course_key(self) -> tuple[str, str, str, str]:
@@ -258,6 +262,8 @@ def _collapse_courses(
                 planned_departure=pd,
                 actual_departure=course.actual_departure,
                 departure_delay_minutes=course.departure_delay_minutes,
+                origin_station=course.origin_station,
+                destination_station=course.destination_station,
             )
 
     # Secondary pass: deduplicate schedule/order revisions of the exact same train
@@ -428,6 +434,8 @@ def _build_train_courses(
                     train_number=course.train_number,
                     train_name=course.train_name,
                     carrier_code=course.carrier_code,
+                    origin_station=course.origin_station,
+                    destination_station=course.destination_station,
                     status=course.status,
                     delay_minutes=delay,
                     planned_arrival=course.planned_arrival,
@@ -450,7 +458,13 @@ def _build_train_courses(
 
 
 _ALLOWED_PRAGMA_TABLES: frozenset[str] = frozenset(
-    {"delay_snapshots", "tracked_routes", "daily_network_stats", "sent_alerts"}
+    {
+        "delay_snapshots",
+        "tracked_routes",
+        "daily_network_stats",
+        "sent_alerts",
+        "schedule_metadata",
+    }
 )
 
 
@@ -483,7 +497,11 @@ def _fetch_snapshot_rows(
         "departure_delay_minutes",
     }.issubset(cols)
     has_schedule_meta = _table_exists(conn, "schedule_metadata")
-    if has_rich_cols and has_time_cols and has_schedule_meta:
+    has_schedule_endpoints = has_schedule_meta and {
+        "origin_station",
+        "destination_station",
+    }.issubset(_table_columns(conn, "schedule_metadata"))
+    if has_rich_cols and has_time_cols and has_schedule_endpoints:
         query = """
         SELECT ds.id, tr.route_key, tr.station_name, ds.operating_date,
                ds.schedule_id, ds.order_id,
@@ -497,7 +515,31 @@ def _fetch_snapshot_rows(
                    AS carrier_code,
                ds.train_status, ds.effective_delay_minutes, ds.recorded_at,
                ds.planned_arrival, ds.actual_arrival, ds.arrival_delay_minutes,
-               ds.planned_departure, ds.actual_departure, ds.departure_delay_minutes
+               ds.planned_departure, ds.actual_departure, ds.departure_delay_minutes,
+               sm.origin_station, sm.destination_station
+        FROM delay_snapshots ds
+        JOIN tracked_routes tr ON tr.id = ds.route_id
+        LEFT JOIN schedule_metadata sm
+            ON sm.schedule_id = ds.schedule_id AND sm.order_id = ds.order_id
+        WHERE ds.operating_date BETWEEN ? AND ?
+        ORDER BY ds.operating_date ASC, ds.recorded_at ASC, ds.id ASC;
+        """
+    elif has_rich_cols and has_time_cols and has_schedule_meta:
+        query = """
+        SELECT ds.id, tr.route_key, tr.station_name, ds.operating_date,
+               ds.schedule_id, ds.order_id,
+               COALESCE(
+                   NULLIF(sm.train_number, ''),
+                   NULLIF(ds.train_number, ''),
+                   tr.train_number
+               ) AS train_number,
+               COALESCE(NULLIF(sm.train_name, ''), ds.train_name) AS train_name,
+               COALESCE(NULLIF(sm.carrier_code, ''), ds.carrier_code, tr.carrier_code)
+                   AS carrier_code,
+               ds.train_status, ds.effective_delay_minutes, ds.recorded_at,
+               ds.planned_arrival, ds.actual_arrival, ds.arrival_delay_minutes,
+               ds.planned_departure, ds.actual_departure, ds.departure_delay_minutes,
+               NULL AS origin_station, NULL AS destination_station
         FROM delay_snapshots ds
         JOIN tracked_routes tr ON tr.id = ds.route_id
         LEFT JOIN schedule_metadata sm
@@ -586,6 +628,8 @@ def _fetch_snapshot_rows(
             planned_departure=str(r[15]) if r[15] is not None else None,
             actual_departure=str(r[16]) if r[16] is not None else None,
             departure_delay_minutes=int(r[17]) if r[17] is not None else 0,
+            origin_station=str(r[18]) if len(r) > 18 and r[18] is not None else None,
+            destination_station=str(r[19]) if len(r) > 19 and r[19] is not None else None,
         )
         for r in cursor.fetchall()
     ]

@@ -1365,6 +1365,13 @@ h2 {
   text-transform: uppercase;
 }
 
+.board-row__route {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
 .board-row__tags {
   display: flex;
   flex-wrap: wrap;

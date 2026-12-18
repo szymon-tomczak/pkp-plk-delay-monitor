@@ -46,6 +46,8 @@ class ScheduleTrainMeta(BaseModel):
     train_name: str | None = None
     carrier_code: str | None = None
     commercial_category: str | None = None
+    origin_station: str | None = None
+    destination_station: str | None = None
 
 
 class TrainOperationRecord(BaseModel):

@@ -234,7 +234,7 @@ class PollerService:
         stations = self._station_ids()
         carriers = self._carriers_include()
         sync_key = (
-            f"{today_local.isoformat()}:{self._last_schedules_version or 'v0'}:"
+            f"fullroute-v2:{today_local.isoformat()}:{self._last_schedules_version or 'v0'}:"
             f"{','.join(stations)}:{','.join(carriers or [])}"
         )
         if not force and self._storage.get_poller_state(_LAST_SCHEDULES_SYNC_KEY) == sync_key:

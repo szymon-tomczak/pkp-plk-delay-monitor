@@ -223,6 +223,51 @@ def test_parse_schedules_response_full_and_shortened() -> None:
     assert short_items[0].carrier_code == "IC"
 
 
+def test_parse_schedules_response_extracts_origin_and_destination_from_full_route() -> None:
+    items = parse_schedules_response(
+        {
+            "dictionaries": {
+                "stations": {
+                    "80416": "Kraków Główny",
+                    "80630": "Tarnów",
+                    "83501": "Krosno",
+                }
+            },
+            "routes": [
+                {
+                    "scheduleId": 2027,
+                    "orderId": 9001,
+                    "name": "BIESZCZADY",
+                    "carrierCode": "PR",
+                    "nationalNumber": "30512",
+                    "commercialCategorySymbol": "REG",
+                    "stations": [
+                        {"orderNumber": 3, "stationId": 83501},
+                        {"orderNumber": 1, "stationId": 80416},
+                        {"orderNumber": 2, "stationId": 80630},
+                    ],
+                },
+                {
+                    "scheduleId": 2027,
+                    "orderId": 9002,
+                    "carrierCode": "IC",
+                    "nationalNumber": "1612",
+                    "commercialCategorySymbol": "EIC",
+                    "stations": [
+                        {"stationId": 33506, "stationName": "Warszawa Wschodnia"},
+                        {"stationId": 70001, "stationName": "Wrocław Główny"},
+                    ],
+                },
+            ],
+        }
+    )
+    assert len(items) == 2
+    assert items[0].origin_station == "Kraków Główny"
+    assert items[0].destination_station == "Krosno"
+    assert items[1].origin_station == "Warszawa Wschodnia"
+    assert items[1].destination_station == "Wrocław Główny"
+
+
 def test_parse_operations_handles_string_false_booleans_safely() -> None:
     payload = {
         "generatedAt": "2026-12-17T19:22:02Z",

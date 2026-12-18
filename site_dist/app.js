@@ -437,6 +437,8 @@
       trainNumber: safeText(train.train_number, safeText(train.train_name, "Kurs bez numeru")),
       trainName: safeText(train.train_name, ""),
       carrierCode: safeText(train.carrier_code, ""),
+      originStation: safeText(train.origin_station, ""),
+      destinationStation: safeText(train.destination_station, ""),
       rawStatus: safeText(train.status, ""),
       isCancelled: train.is_cancelled === true || safeText(train.status, "") === "Cancelled",
       delayMinutes: numOrNull(train.delay_minutes),
@@ -1316,7 +1318,9 @@
         continue;
       }
       if (queryNorm) {
-        const hay = normalizeSearch(`${train.trainNumber} ${train.trainName}`);
+        const hay = normalizeSearch(
+          `${train.trainNumber} ${train.trainName} ${train.originStation} ${train.destinationStation}`
+        );
         if (!hay.includes(queryNorm)) {
           continue;
         }
@@ -1465,6 +1469,19 @@
         trainLine.appendChild(nameEl);
       }
       colTrain.appendChild(trainLine);
+
+      if (train.originStation || train.destinationStation) {
+        const routeLine = document.createElement("div");
+        routeLine.className = "board-row__route";
+        if (train.originStation && train.destinationStation) {
+          routeLine.textContent = `${train.originStation} → ${train.destinationStation}`;
+        } else if (train.destinationStation) {
+          routeLine.textContent = `→ ${train.destinationStation}`;
+        } else {
+          routeLine.textContent = `z: ${train.originStation}`;
+        }
+        colTrain.appendChild(routeLine);
+      }
 
       const tagsWrap = document.createElement("div");
       tagsWrap.className = "board-row__tags";

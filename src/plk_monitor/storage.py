@@ -84,6 +84,8 @@ CREATE TABLE IF NOT EXISTS schedule_metadata (
     train_name          TEXT,
     carrier_code        TEXT,
     commercial_category TEXT,
+    origin_station      TEXT,
+    destination_station TEXT,
     updated_at          TEXT NOT NULL,
     PRIMARY KEY (schedule_id, order_id)
 );
@@ -228,6 +230,18 @@ class SqliteStorage:
             self._conn.executescript(_SCHEMA_DDL)
             self._migrate_delay_snapshots_if_needed()
             self._migrate_sent_alerts_if_needed()
+            self._migrate_schedule_metadata_if_needed()
+
+    def _migrate_schedule_metadata_if_needed(self) -> None:
+        """Add origin_station and destination_station columns to legacy schedule_metadata tables."""
+        cols = {
+            str(r["name"])
+            for r in self._conn.execute("PRAGMA table_info(schedule_metadata);").fetchall()
+        }
+        if "origin_station" not in cols:
+            self._conn.execute("ALTER TABLE schedule_metadata ADD COLUMN origin_station TEXT;")
+        if "destination_station" not in cols:
+            self._conn.execute("ALTER TABLE schedule_metadata ADD COLUMN destination_station TEXT;")
 
     def _migrate_sent_alerts_if_needed(self) -> None:
         """Add course_key column and index to legacy sent_alerts tables without losing rows."""
@@ -609,13 +623,20 @@ class SqliteStorage:
                 """
                 INSERT INTO schedule_metadata (
                     schedule_id, order_id, train_number, train_name,
-                    carrier_code, commercial_category, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    carrier_code, commercial_category,
+                    origin_station, destination_station, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (schedule_id, order_id) DO UPDATE SET
                     train_number = excluded.train_number,
                     train_name = excluded.train_name,
                     carrier_code = excluded.carrier_code,
                     commercial_category = excluded.commercial_category,
+                    origin_station = COALESCE(
+                        excluded.origin_station, schedule_metadata.origin_station
+                    ),
+                    destination_station = COALESCE(
+                        excluded.destination_station, schedule_metadata.destination_station
+                    ),
                     updated_at = excluded.updated_at;
                 """,
                 [
@@ -626,6 +647,8 @@ class SqliteStorage:
                         item.train_name,
                         item.carrier_code,
                         item.commercial_category,
+                        item.origin_station,
+                        item.destination_station,
                         now,
                     )
                     for item in items
@@ -641,7 +664,8 @@ class SqliteStorage:
         rows = self._conn.execute(
             """
             SELECT schedule_id, order_id, train_number, train_name,
-                   carrier_code, commercial_category
+                   carrier_code, commercial_category,
+                   origin_station, destination_station
             FROM schedule_metadata;
             """
         ).fetchall()
@@ -658,6 +682,14 @@ class SqliteStorage:
                 commercial_category=(
                     str(row["commercial_category"])
                     if row["commercial_category"] is not None
+                    else None
+                ),
+                origin_station=(
+                    str(row["origin_station"]) if row["origin_station"] is not None else None
+                ),
+                destination_station=(
+                    str(row["destination_station"])
+                    if row["destination_station"] is not None
                     else None
                 ),
             )

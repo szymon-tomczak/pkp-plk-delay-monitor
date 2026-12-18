@@ -788,6 +788,8 @@ def test_site_export_enriches_stale_station_placeholder_from_schedule_metadata(
                 train_name="MALINOWSKI",
                 carrier_code="IC",
                 commercial_category="IC",
+                origin_station="Przemyśl Główny",
+                destination_station="Warszawa Wschodnia",
             )
         ]
     )
@@ -798,6 +800,8 @@ def test_site_export_enriches_stale_station_placeholder_from_schedule_metadata(
     assert train["train_number"] == "IC 33100"
     assert train["train_name"] == "MALINOWSKI"
     assert train["carrier_code"] == "IC"
+    assert train["origin_station"] == "Przemyśl Główny"
+    assert train["destination_station"] == "Warszawa Wschodnia"
 
 
 def test_duplicate_train_revisions_at_same_planned_time_are_deduplicated(
