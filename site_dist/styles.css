@@ -1034,6 +1034,7 @@ h2 {
   display: grid;
   grid-template-columns: 120px minmax(200px, 1.45fr) minmax(145px, 1fr) minmax(190px, 1.15fr) 120px;
   gap: 0.75rem;
+  align-items: center;
   padding: 0.5rem 0.9rem;
   background: #06090f;
   border: 1px solid var(--border-strong);
@@ -1043,6 +1044,47 @@ h2 {
   font-weight: 800;
   letter-spacing: 0.08em;
   color: var(--amber-bright);
+}
+
+.sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.12rem 0.2rem;
+  margin-left: -0.2rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.12s ease, background-color 0.12s ease;
+}
+
+.sort-btn:hover {
+  color: var(--amber-bright);
+  background: rgba(255, 179, 0, 0.08);
+}
+
+.sort-btn:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.sort-btn--active {
+  color: var(--amber-bright);
+}
+
+.sort-btn__dir {
+  font-size: 0.72rem;
+  opacity: 0.65;
+}
+
+.sort-btn--active .sort-btn__dir {
+  opacity: 1;
 }
 
 .board-table-head__right {
@@ -1752,6 +1794,13 @@ h2 {
   }
 
   .board-table-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.75rem;
+    padding: 0.42rem 0.7rem;
+  }
+
+  .board-table-head__right {
     display: none;
   }
 
@@ -1796,11 +1845,44 @@ h2 {
   }
 
   .status-strip__inner {
-    gap: 0.5rem;
+    padding: 0.42rem 0;
+    gap: 0.38rem 0.5rem;
+  }
+
+  .status-strip__left,
+  .status-strip__right {
+    width: 100%;
+    gap: 0.32rem 0.45rem;
+  }
+
+  .status-strip__note {
+    font-size: 0.74rem;
+    line-height: 1.25;
+  }
+
+  .led-badge {
+    padding: 0.16rem 0.48rem;
+    font-size: 0.7rem;
   }
 
   .meta-cell {
+    padding: 0.12rem 0.38rem;
+    gap: 0.3rem;
     white-space: normal;
+  }
+
+  .meta-cell__label {
+    font-size: 0.6rem;
+  }
+
+  .meta-cell__value {
+    font-size: 0.73rem;
+  }
+
+  .status-strip__right .btn--board {
+    padding: 0.28rem 0.55rem;
+    font-size: 0.72rem;
+    margin-left: auto;
   }
 
   .kpi-grid {

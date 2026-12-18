@@ -75,9 +75,9 @@
         </div>
         <div id="network-map" class="corner-map-card__canvas" aria-live="polite"></div>
         <div class="corner-map-card__legend" aria-label="Legenda mapy">
-          <span class="map-legend-item"><span class="map-dot map-dot--good"></span>W normie</span>
-          <span class="map-legend-item"><span class="map-dot map-dot--warn"></span>Opóźnione</span>
-          <span class="map-legend-item"><span class="map-dot map-dot--bad"></span>Odwołane</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--good"></span>W normie (≤5 min)</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--warn"></span>Opóźnione (6–14 min)</span>
+          <span class="map-legend-item"><span class="map-dot map-dot--bad"></span>Odwołane / ≥15 min</span>
           <span class="map-legend-item"><span class="map-dot map-dot--zka"></span>Odcinek ZKA</span>
         </div>
         <p id="map-caption" class="corner-map-card__caption">
@@ -189,14 +189,14 @@
 
           <label class="toolbar-field" for="station-filter-select">
             <span class="sr-only">Filtruj według stacji</span>
-            <select id="station-filter-select" class="board-control">
+            <select id="station-filter-select" class="board-control" aria-label="Filtruj według stacji">
               <option value="">Wszystkie stacje</option>
             </select>
           </label>
 
           <label class="toolbar-field" for="carrier-filter-select">
             <span class="sr-only">Filtruj według przewoźnika</span>
-            <select id="carrier-filter-select" class="board-control">
+            <select id="carrier-filter-select" class="board-control" aria-label="Filtruj według przewoźnika">
               <option value="">Wszyscy przewoźnicy</option>
             </select>
           </label>
@@ -207,19 +207,20 @@
               id="train-search-input"
               class="board-control"
               type="search"
-              placeholder="Szukaj: nr, nazwa (np. Wetlina, Bieszczady)…"
+              placeholder="Szukaj: nr pociągu, nazwa, stacja…"
               autocomplete="off"
             >
           </label>
         </div>
 
         <div class="board-toolbar__featured" aria-label="Szybki podgląd zestawień z katalogu (Tarnów)">
-          <span class="featured-label">Kierunek Kraków–Krosno (ZKA):</span>
+          <span id="featured-corridor-label" class="featured-label" hidden>W trasie (Kraków–Krosno ZKA):</span>
           <button
             id="quick-wetlina-btn"
             class="btn btn--accent-outline btn--sm"
             type="button"
             data-featured-train="wetlina"
+            hidden
           >
             Szczegóły: IC Wetlina
           </button>
@@ -228,23 +229,36 @@
             class="btn btn--accent-outline btn--sm"
             type="button"
             data-featured-train="bieszczady"
+            hidden
           >
             Szczegóły: IC Bieszczady
           </button>
           <label class="catalog-select-wrap" for="catalog-preview-select">
             <span class="sr-only">Podgląd orientacyjnego składu z katalogu stacji Tarnów</span>
-            <select id="catalog-preview-select" class="board-control board-control--compact">
+            <select
+              id="catalog-preview-select"
+              class="board-control board-control--compact"
+              aria-label="Podgląd orientacyjnego składu z katalogu stacji Tarnów"
+            >
               <option value="">Katalog składów (Tarnów: 28 pociągów)…</option>
             </select>
           </label>
         </div>
       </div>
 
-      <div class="board-table-head" aria-hidden="true">
-        <span>PRZEWOŹNIK</span>
-        <span>POCIĄG / NAZWA</span>
-        <span>STACJA POMIARU</span>
-        <span>STATUS I OPÓŹNIENIE</span>
+      <div class="board-table-head">
+        <button type="button" class="sort-btn" data-sort="carrier" data-label="Przewoźnik" aria-pressed="false">
+          <span>PRZEWOŹNIK</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
+        </button>
+        <button type="button" class="sort-btn" data-sort="train" data-label="Pociąg lub nazwa" aria-pressed="false">
+          <span>POCIĄG / NAZWA</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
+        </button>
+        <button type="button" class="sort-btn" data-sort="station" data-label="Stacja pomiaru" aria-pressed="false">
+          <span>STACJA POMIARU</span><span class="sort-btn__dir" aria-hidden="true">↕</span>
+        </button>
+        <button type="button" class="sort-btn sort-btn--active" data-sort="status" data-label="Status i opóźnienie" aria-pressed="true">
+          <span>STATUS I OPÓŹNIENIE</span><span class="sort-btn__dir" aria-hidden="true">▼</span>
+        </button>
         <span class="board-table-head__right">SZCZEGÓŁY</span>
       </div>
 
@@ -260,7 +274,7 @@
         </div>
         <label class="inline-select" for="trend-metric-select">
           <span class="inline-select__label">Wskaźnik</span>
-          <select id="trend-metric-select" class="board-control">
+          <select id="trend-metric-select" class="board-control" aria-label="Wskaźnik wykresu trendu">
             <option value="punctuality">Punktualność (%)</option>
             <option value="mean">Średnie opóźnienie (min)</option>
             <option value="max">Maks. opóźnienie (min)</option>

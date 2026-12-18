@@ -756,7 +756,7 @@
       labelY: 121,
       anchor: "middle",
       pillOffsetX: -32,
-      pillOffsetY: -34,
+      pillOffsetY: 16,
       monitored: true,
     },
     {
@@ -798,7 +798,7 @@
       labelY: 218,
       anchor: "middle",
       pillOffsetX: -32,
-      pillOffsetY: -34,
+      pillOffsetY: 16,
       monitored: true,
     },
     {
@@ -824,6 +824,8 @@
     stationFilter: "",
     carrierFilter: "",
     searchQuery: "",
+    sortBy: "status",
+    sortDir: "desc",
     chartMetric: "punctuality",
     lastFocusedElement: null,
   };
@@ -863,9 +865,11 @@
     carrierFilter: $("carrier-filter-select"),
     trainSearch: $("train-search-input"),
     problemOnly: $("routes-problem-only"),
+    featuredLabel: $("featured-corridor-label"),
     quickWetlinaBtn: $("quick-wetlina-btn"),
     quickBieszczadyBtn: $("quick-bieszczady-btn"),
     catalogPreviewSelect: $("catalog-preview-select"),
+    sortButtons: Array.from(document.querySelectorAll(".sort-btn[data-sort]")),
     routesCount: $("routes-count"),
     routesList: $("routes-list"),
     trendSub: $("trend-sub"),
@@ -1747,6 +1751,13 @@
         carriersSet.add(c);
       }
     }
+    if (state.doc && Array.isArray(state.doc.routes)) {
+      for (const route of state.doc.routes) {
+        for (const c of normalizeCarriersList(route.carriers, route.carrier_code)) {
+          carriersSet.add(c);
+        }
+      }
+    }
     const sorted = Array.from(carriersSet).sort((a, b) => a.localeCompare(b, "pl"));
     const frag = document.createDocumentFragment();
     const allOpt = document.createElement("option");
@@ -1766,7 +1777,90 @@
     els.carrierFilter.value = state.carrierFilter;
   }
 
+  const SORT_DEFAULT_DIR = {
+    carrier: "asc",
+    train: "asc",
+    station: "asc",
+    status: "desc",
+  };
+
+  function isCatalogTrainOnRoute(catalogId) {
+    const entry = CONSIST_BY_ID.get(catalogId);
+    if (!entry) {
+      return false;
+    }
+    return state.items.some(
+      (item) =>
+        item.kind === "train" &&
+        item.rawStatus === "Running" &&
+        resolveConsist(item) === entry
+    );
+  }
+
+  function updateFeaturedShortcuts() {
+    const showWetlina = isCatalogTrainOnRoute("ic-wetlina");
+    const showBieszczady = isCatalogTrainOnRoute("ic-bieszczady");
+    if (els.quickWetlinaBtn) {
+      els.quickWetlinaBtn.hidden = !showWetlina;
+    }
+    if (els.quickBieszczadyBtn) {
+      els.quickBieszczadyBtn.hidden = !showBieszczady;
+    }
+    if (els.featuredLabel) {
+      els.featuredLabel.hidden = !showWetlina && !showBieszczady;
+    }
+  }
+
+  function compareItems(a, b) {
+    const dir = state.sortDir === "asc" ? 1 : -1;
+    let cmp = 0;
+    if (state.sortBy === "carrier") {
+      cmp = (a.carrierCode || "").localeCompare(b.carrierCode || "", "pl");
+    } else if (state.sortBy === "train") {
+      cmp = a.trainNumber.localeCompare(b.trainNumber, "pl", { numeric: true });
+      if (cmp === 0) {
+        cmp = a.trainName.localeCompare(b.trainName, "pl");
+      }
+    } else if (state.sortBy === "station") {
+      cmp = a.stationName.localeCompare(b.stationName, "pl");
+    } else {
+      cmp = a.status.severity - b.status.severity;
+      if (cmp === 0) {
+        cmp = (a.delayMinutes ?? -1) - (b.delayMinutes ?? -1);
+      }
+    }
+    if (cmp !== 0) {
+      return cmp * dir;
+    }
+    const numTie = a.trainNumber.localeCompare(b.trainNumber, "pl", { numeric: true });
+    if (numTie !== 0) {
+      return numTie;
+    }
+    return a.stationName.localeCompare(b.stationName, "pl");
+  }
+
+  function updateSortHeaders() {
+    for (const btn of els.sortButtons) {
+      const col = btn.dataset.sort;
+      const colLabel = btn.dataset.label || col || "";
+      const isActive = col === state.sortBy;
+      btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+      btn.setAttribute(
+        "aria-label",
+        isActive
+          ? `Sortuj według: ${colLabel} (${state.sortDir === "asc" ? "rosnąco" : "malejąco"})`
+          : `Sortuj według: ${colLabel}`
+      );
+      btn.classList.toggle("sort-btn--active", isActive);
+      const indicator = btn.querySelector(".sort-btn__dir");
+      if (indicator) {
+        indicator.textContent = isActive ? (state.sortDir === "asc" ? "▲" : "▼") : "↕";
+      }
+    }
+  }
+
   function renderItems() {
+    updateSortHeaders();
     const all = state.items;
     const queryNorm = normalizeSearch(state.searchQuery);
     const filtered = all.filter((item) => {
@@ -1789,6 +1883,7 @@
       }
       return true;
     });
+    filtered.sort(compareItems);
 
     const unitLabel = all.length > 0 && all[0].kind === "train" ? "kursów" : "stacji";
     els.routesCount.textContent = `${filtered.length} / ${all.length} ${unitLabel}`;
@@ -2971,6 +3066,7 @@
       renderStationsSummary(doc);
       populateCarrierFilter();
       populateCatalogPreviewSelect();
+      updateFeaturedShortcuts();
       renderItems();
       renderChart();
       renderMethodology(doc);
@@ -3038,6 +3134,26 @@
 
   els.quickWetlinaBtn.addEventListener("click", () => openCatalogEntryById("ic-wetlina"));
   els.quickBieszczadyBtn.addEventListener("click", () => openCatalogEntryById("ic-bieszczady"));
+
+  for (const btn of els.sortButtons) {
+    btn.addEventListener("click", () => {
+      const col = btn.dataset.sort;
+      if (!col) {
+        return;
+      }
+      if (state.sortBy === col) {
+        state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+      } else {
+        state.sortBy = col;
+        state.sortDir = SORT_DEFAULT_DIR[col] || "asc";
+      }
+      if (state.doc) {
+        renderItems();
+      } else {
+        updateSortHeaders();
+      }
+    });
+  }
 
   if (els.catalogPreviewSelect) {
     els.catalogPreviewSelect.addEventListener("change", () => {

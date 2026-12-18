@@ -32,7 +32,7 @@ DEFAULT_OUTPUT_PATH = Path("site_dist") / "stats.json"
 MIN_HISTORY_DAYS = 7
 MAX_HISTORY_DAYS = 14
 DEFAULT_HISTORY_DAYS = 14
-MAX_EXPORTED_TRAINS = 250
+MAX_EXPORTED_TRAINS: int | None = None
 
 MONITORED_SCOPE_DESCRIPTION = (
     "Monitorowany obszar: Małopolska, Podkarpacie (w tym kierunek Kraków–Krosno) "
@@ -219,7 +219,7 @@ def _build_train_courses(
     rows: Sequence[_SnapshotRow],
     threshold: int,
     *,
-    max_items: int = MAX_EXPORTED_TRAINS,
+    max_items: int | None = MAX_EXPORTED_TRAINS,
 ) -> list[TrainCourseStats]:
     """Build sorted list of individual observed train courses for the operating date."""
     latest, counts = _collapse_courses(rows)
@@ -254,7 +254,8 @@ def _build_train_courses(
         )
 
     items.sort(key=lambda entry: (-entry[0], -entry[1], entry[2], entry[3].station_name))
-    return [entry[3] for entry in items[:max_items]]
+    selected = items if max_items is None else items[:max_items]
+    return [entry[3] for entry in selected]
 
 
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
@@ -381,12 +382,17 @@ def build_site_stats(
     generated = (now_utc or datetime.now(tz=UTC)).astimezone(UTC)
 
     start = operating_date - timedelta(days=history_days - 1)
-    rows = _fetch_snapshot_rows(conn, start.isoformat(), operating_date.isoformat())
+    active_routes = _fetch_active_routes(conn)
+    active_route_keys = {route[0] for route in active_routes}
+    stations = {route[3] for route in active_routes}
+
+    rows = [
+        r
+        for r in _fetch_snapshot_rows(conn, start.isoformat(), operating_date.isoformat())
+        if r.route_key in active_route_keys
+    ]
     day_str = operating_date.isoformat()
     today_rows = [r for r in rows if r.operating_date == day_str]
-
-    active_routes = _fetch_active_routes(conn)
-    stations = {route[3] for route in active_routes}
 
     rows_by_route: dict[str, list[_SnapshotRow]] = {}
     for row in today_rows:

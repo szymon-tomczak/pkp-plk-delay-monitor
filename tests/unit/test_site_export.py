@@ -231,6 +231,44 @@ def test_inactive_routes_are_not_listed(db: SqliteStorage) -> None:
     assert doc["methodology"]["monitored_stations"] == 1
 
 
+def test_inactive_route_snapshots_excluded_from_summary_trains_and_history(
+    db: SqliteStorage,
+) -> None:
+    db.upsert_snapshot(_snap("R-A", 2, data_version="v1", recorded_at="2026-12-17T08:00:00Z"))
+    db.upsert_snapshot(
+        _snap("R-C", 15, data_version="v1", recorded_at="2026-12-17T08:05:00Z", order_id="1")
+    )
+    db.upsert_snapshot(
+        _snap("R-C", 25, data_version="v1", recorded_at="2026-12-17T08:10:00Z", order_id="2")
+    )
+    db.connection.execute("UPDATE tracked_routes SET is_active = 0 WHERE route_key = 'R-C';")
+
+    doc = _build(db)
+    assert doc["summary"]["unique_courses"] == 1
+    assert sum(r["unique_courses"] for r in doc["routes"]) == 1
+    assert len(doc["trains"]) == 1
+    assert doc["trains"][0]["route_key"] == "R-A"
+    assert doc["history"][-1]["unique_courses"] == 1
+
+
+def test_exports_more_than_250_unique_courses_without_truncation(db: SqliteStorage) -> None:
+    for idx in range(300):
+        db.upsert_snapshot(
+            _snap(
+                "R-A",
+                idx % 10,
+                data_version="v1",
+                recorded_at="2026-12-17T08:00:00Z",
+                schedule_id="S1",
+                order_id=f"{idx:04d}",
+            )
+        )
+
+    doc = _build(db)
+    assert doc["summary"]["unique_courses"] == 300
+    assert len(doc["trains"]) == 300
+
+
 def test_history_window_ordering_and_missing_days(db: SqliteStorage) -> None:
     # Inside 7-day window: Dec 11..17. Dec 10 is outside. Dec 13-15 have no data.
     for day, delay in (("2026-12-10", 40), ("2026-12-11", 2), ("2026-12-12", 10), (DAY, 1)):
