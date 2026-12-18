@@ -435,6 +435,28 @@ code {
   cursor: default;
 }
 
+.map-node--interactive {
+  cursor: pointer;
+  outline: none;
+}
+
+.map-node--interactive:hover .map-node__core,
+.map-node--interactive:focus-visible .map-node__core {
+  stroke: #ffffff;
+  stroke-width: 2.5;
+}
+
+.map-node--interactive:hover .map-node__ring,
+.map-node--interactive:focus-visible .map-node__ring {
+  stroke-width: 3;
+  opacity: 1;
+}
+
+.map-node--interactive:hover .map-node__label,
+.map-node--interactive:focus-visible .map-node__label {
+  fill: var(--amber-bright);
+}
+
 .map-node__ring {
   fill: none;
   stroke-width: 2;
@@ -1547,10 +1569,21 @@ h2 {
   stroke-width: 1;
 }
 
+.chart {
+  position: relative;
+}
+
 .chart__label {
   fill: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 13px;
+}
+
+.chart__value {
+  fill: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .chart__line {
@@ -1564,6 +1597,31 @@ h2 {
   fill: var(--amber-bright);
   stroke: #05080d;
   stroke-width: 2;
+  cursor: pointer;
+}
+
+.chart__point:hover,
+.chart__point:focus-visible {
+  fill: #ffffff;
+  stroke: var(--amber);
+  stroke-width: 2.5;
+  outline: none;
+}
+
+.chart__tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 10;
+  padding: 0.35rem 0.55rem;
+  background: #0b111a;
+  border: 1px solid var(--amber);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transform: translate(-50%, -120%);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
 }
 
 .chart-empty {
@@ -1680,6 +1738,28 @@ h2 {
   gap: 0.5rem 1rem;
   font-size: 0.8rem;
   color: var(--text-muted);
+}
+
+.page-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.9rem;
+}
+
+.footer-link {
+  color: var(--text-secondary);
+  text-decoration: none;
+  border-bottom: 1px solid var(--border-strong);
+  padding-bottom: 1px;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.footer-link:hover,
+.footer-link:focus-visible {
+  color: var(--amber-bright);
+  border-color: var(--amber-bright);
+  outline: none;
 }
 
 /* ---------- Responsive Breakpoints ---------- */

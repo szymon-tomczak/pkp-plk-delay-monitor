@@ -190,7 +190,7 @@
       <p id="trend-note" class="chart-note"></p>
     </section>
 
-    <section aria-labelledby="method-heading" class="board-panel board-panel--method">
+    <section id="metodologia" aria-labelledby="method-heading" class="board-panel board-panel--method">
       <div class="board-panel__head">
         <div>
           <span class="panel-kicker">METODOLOGIA POMIARU</span>
@@ -325,7 +325,12 @@
       </div>
       <div class="page-footer__meta">
         <span>Statyczna tablica (czysty HTML + CSS + JS) · źródło danych: <code>./stats.json</code> z lokalnej bazy SQLite</span>
-        <span id="schema-info" class="muted"></span>
+        <nav class="page-footer__links" aria-label="Linki projektu">
+          <a href="#metodologia" class="footer-link">Metodologia</a>
+          <a href="https://github.com/szymon-tomczak/pkp-plk-delay-monitor" class="footer-link" target="_blank" rel="noopener noreferrer">Repozytorium GitHub</a>
+          <a href="https://pdp-api.plk-sa.pl/swagger/index.html" class="footer-link" target="_blank" rel="noopener noreferrer">API PKP PLK (Swagger)</a>
+          <span id="schema-info" class="muted"></span>
+        </nav>
       </div>
     </div>
   </footer>

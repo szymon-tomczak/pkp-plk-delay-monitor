@@ -977,7 +977,33 @@
         stationsWithDepartures += 1;
       }
 
-      const g = svgEl("g", { class: "map-node" });
+      const isInteractive = Boolean(node.monitored && route && route.route_key);
+      const g = svgEl("g", {
+        class: isInteractive ? "map-node map-node--interactive" : "map-node",
+      });
+      if (isInteractive) {
+        const targetRouteKey = safeText(route.route_key, "");
+        g.setAttribute("role", "button");
+        g.setAttribute("tabindex", "0");
+        g.setAttribute("aria-label", `Otwórz tablicę stacji ${node.stationName}`);
+        const hitTarget = svgEl("circle", {
+          cx: node.x,
+          cy: node.y,
+          r: 18,
+          fill: "transparent",
+        });
+        g.appendChild(hitTarget);
+        const activate = () => {
+          openStationView(targetRouteKey, "departures");
+        };
+        g.addEventListener("click", activate);
+        g.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            activate();
+          }
+        });
+      }
       const color = node.monitored ? statusColor(nodeStatus.tone) : "#fb923c";
 
       if (node.monitored && metric.activeCount > 0) {
@@ -1049,11 +1075,11 @@
     const totalMonitoredNodes = MAP_NODES.filter((n) => n.monitored).length;
     if (stationsWithDepartures === 0) {
       els.mapCaption.textContent =
-        "Brak aktualnych lub przyszłych odjazdów w bieżącym zrzucie — kolor węzłów oznacza średnie opóźnienie odjazdów.";
+        "Brak aktualnych lub przyszłych odjazdów w bieżącym zrzucie — kliknij stację na schemacie, aby otworzyć jej tablicę.";
     } else {
       els.mapCaption.textContent =
         `Stacje z aktualnymi/przyszłymi odjazdami: ${stationsWithDepartures}/${totalMonitoredNodes}. ` +
-        "Kolor węzła = średnie opóźnienie odjazdów ze stacji.";
+        "Kliknij węzeł, aby otworzyć tablicę stacji.";
     }
   }
 
@@ -1656,6 +1682,17 @@
     return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000;
   }
 
+  function niceChartTop(rawMax) {
+    const safeMax = Math.max(4, Math.ceil(rawMax));
+    if (safeMax <= 16) {
+      return Math.ceil(safeMax / 4) * 4;
+    }
+    if (safeMax <= 80) {
+      return Math.ceil(safeMax / 20) * 20;
+    }
+    return Math.ceil(safeMax / 40) * 40;
+  }
+
   function renderChart() {
     const doc = state.doc;
     const metric = METRICS[state.chartMetric] || METRICS.punctuality;
@@ -1687,14 +1724,15 @@
       return;
     }
 
-    const W = 760;
+    const W = 720;
     const H = 260;
-    const pad = { l: 52, r: 24, t: 18, b: 42 };
+    const pad = { l: 50, r: 28, t: 28, b: 42 };
     const plotW = W - pad.l - pad.r;
     const plotH = H - pad.t - pad.b;
 
     const values = points.map((p) => p.value).filter((v) => v !== null);
-    const topValue = metric.fixedMax ?? Math.max(5, Math.ceil(Math.max(0, ...values) / 5) * 5);
+    const maxVal = values.length > 0 ? Math.max(0, ...values) : 0;
+    const topValue = metric.fixedMax ?? niceChartTop(maxVal);
     const firstDay = points[0].day;
     const span = points[points.length - 1].day - firstDay;
 
@@ -1708,11 +1746,11 @@
     });
 
     for (let i = 0; i <= 4; i += 1) {
-      const value = (topValue * i) / 4;
+      const value = Math.round((topValue * i) / 4);
       const y = yOf(value);
       svg.appendChild(svgEl("line", { class: "chart__grid", x1: pad.l, x2: W - pad.r, y1: y, y2: y }));
-      const label = svgEl("text", { class: "chart__label", x: pad.l - 8, y: y + 4, "text-anchor": "end" });
-      label.textContent = `${Number.isInteger(value) ? value : value.toFixed(1)}`;
+      const label = svgEl("text", { class: "chart__label", x: pad.l - 10, y: y + 4, "text-anchor": "end" });
+      label.textContent = String(value);
       svg.appendChild(label);
     }
 
@@ -1732,30 +1770,63 @@
       svg.appendChild(svgEl("path", { class: "chart__line", d: path.trim() }));
     }
 
+    const tooltip = document.createElement("div");
+    tooltip.className = "chart__tooltip";
+    tooltip.hidden = true;
+
+    const showTooltip = (p, x, y) => {
+      tooltip.textContent = `${p.date}: ${p.value.toFixed(metric.digits)}${metric.unit} (${p.courses} kursów)`;
+      tooltip.style.left = `${(x / W) * 100}%`;
+      tooltip.style.top = `${(y / H) * 100}%`;
+      tooltip.hidden = false;
+    };
+    const hideTooltip = () => {
+      tooltip.hidden = true;
+    };
+
     const labelEvery = Math.max(1, Math.ceil(points.length / 7));
+    const showPointLabels = points.length <= 10;
     points.forEach((p, index) => {
       const x = xOf(p);
       if (index % labelEvery === 0 || index === points.length - 1) {
-        const label = svgEl("text", { class: "chart__label", x, y: H - pad.b + 20, "text-anchor": "middle" });
+        const label = svgEl("text", { class: "chart__label", x, y: H - pad.b + 22, "text-anchor": "middle" });
         label.textContent = p.date.slice(5);
         svg.appendChild(label);
       }
       if (p.value !== null) {
+        const y = yOf(p.value);
+        if (showPointLabels) {
+          const valLabel = svgEl("text", {
+            class: "chart__value",
+            x,
+            y: Math.max(14, y - 10),
+            "text-anchor": "middle",
+          });
+          valLabel.textContent = `${p.value.toFixed(metric.digits)}${metric.unit.trim() === "%" ? "%" : ""}`;
+          svg.appendChild(valLabel);
+        }
         const dot = svgEl("rect", {
           class: "chart__point",
-          x: x - 4,
-          y: yOf(p.value) - 4,
-          width: 8,
-          height: 8,
+          x: x - 5,
+          y: y - 5,
+          width: 10,
+          height: 10,
+          tabindex: "0",
+          role: "img",
+          "aria-label": `${p.date}: ${p.value.toFixed(metric.digits)}${metric.unit}, kursów: ${p.courses}`,
         });
         const title = svgEl("title");
         title.textContent = `${p.date}: ${p.value.toFixed(metric.digits)}${metric.unit} (kursów: ${p.courses})`;
         dot.appendChild(title);
+        dot.addEventListener("mouseenter", () => showTooltip(p, x, y));
+        dot.addEventListener("focus", () => showTooltip(p, x, y));
+        dot.addEventListener("mouseleave", hideTooltip);
+        dot.addEventListener("blur", hideTooltip);
         svg.appendChild(dot);
       }
     });
 
-    els.trendChart.replaceChildren(svg);
+    els.trendChart.replaceChildren(svg, tooltip);
     els.trendNote.textContent = points.length === 1
       ? "W bazie jest dopiero 1 dzień — trend pojawi się po kolejnych dniach."
       : `Dni z danymi: ${points.length}. Dni bez zapisów w bazie nie są rysowane ani uzupełniane.`;
