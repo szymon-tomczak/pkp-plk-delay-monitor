@@ -397,10 +397,10 @@ def _same_station_name(a: str | None, b: str | None) -> bool:
 
 def _is_station_arrival(course: _SnapshotRow) -> bool:
     """Return True if course represents a real arrival at course.station_name."""
-    if course.planned_arrival:
-        return True
     if _same_station_name(course.origin_station, course.station_name):
         return False
+    if course.planned_arrival:
+        return True
     if course.planned_departure:
         return False
     return bool(course.actual_arrival)
@@ -408,10 +408,10 @@ def _is_station_arrival(course: _SnapshotRow) -> bool:
 
 def _is_station_departure(course: _SnapshotRow) -> bool:
     """Return True if course represents a real departure from course.station_name."""
-    if course.planned_departure:
-        return True
     if _same_station_name(course.destination_station, course.station_name):
         return False
+    if course.planned_departure:
+        return True
     if course.planned_arrival:
         return False
     return bool(course.actual_departure)
@@ -512,11 +512,11 @@ def _build_train_courses(
                     destination_station=course.destination_station,
                     status=course.status,
                     delay_minutes=delay,
-                    planned_arrival=course.planned_arrival,
-                    actual_arrival=course.actual_arrival,
+                    planned_arrival=course.planned_arrival if has_arrival else None,
+                    actual_arrival=course.actual_arrival if has_arrival else None,
                     arrival_delay_minutes=arrival_delay,
-                    planned_departure=course.planned_departure,
-                    actual_departure=course.actual_departure,
+                    planned_departure=course.planned_departure if has_departure else None,
+                    actual_departure=course.actual_departure if has_departure else None,
                     departure_delay_minutes=departure_delay,
                     is_delayed=is_delayed,
                     is_cancelled=is_cancelled,

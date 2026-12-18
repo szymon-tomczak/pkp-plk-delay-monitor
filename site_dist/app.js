@@ -621,11 +621,11 @@
   }
 
   function isStationArrival(train) {
-    if (train.plannedArrival) {
-      return true;
-    }
     if (sameStationName(train.originStation, train.stationName)) {
       return false;
+    }
+    if (train.plannedArrival) {
+      return true;
     }
     if (train.plannedDeparture) {
       return false;
@@ -634,11 +634,11 @@
   }
 
   function isStationDeparture(train) {
-    if (train.plannedDeparture) {
-      return true;
-    }
     if (sameStationName(train.destinationStation, train.stationName)) {
       return false;
+    }
+    if (train.plannedDeparture) {
+      return true;
     }
     if (train.plannedArrival) {
       return false;
@@ -655,7 +655,10 @@
       const hasArr = isStationArrival(train);
       const hasDep = isStationDeparture(train);
       if (mode === "departures") {
-        if (hasDep || (!hasArr && !hasDep)) {
+        if (
+          hasDep ||
+          (!hasArr && !hasDep && !sameStationName(train.destinationStation, train.stationName))
+        ) {
           result.push(train);
         }
       } else if (hasArr) {

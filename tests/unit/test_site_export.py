@@ -970,7 +970,11 @@ def test_terminating_and_originating_synthetic_actual_times_are_not_misclassifie
 
     by_num = {t["train_number"]: t for t in doc["trains"]}
     assert by_num["IC 30111"]["arrival_delay_minutes"] == 8
+    assert by_num["IC 30111"]["planned_departure"] is None
+    assert by_num["IC 30111"]["actual_departure"] is None
     assert by_num["IC 30111"]["departure_delay_minutes"] is None
+    assert by_num["IC 33110"]["planned_arrival"] is None
+    assert by_num["IC 33110"]["actual_arrival"] is None
     assert by_num["IC 33110"]["arrival_delay_minutes"] is None
     assert by_num["IC 33110"]["departure_delay_minutes"] == 4
 
