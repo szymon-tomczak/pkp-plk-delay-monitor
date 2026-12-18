@@ -259,7 +259,47 @@ def _collapse_courses(
                 actual_departure=course.actual_departure,
                 departure_delay_minutes=course.departure_delay_minutes,
             )
-    return latest, counts
+
+    # Secondary pass: deduplicate schedule/order revisions of the exact same train
+    # at the same station and planned timestamp (keeping the most recent snapshot).
+    dedup_latest: dict[tuple[str, str, str, str], _SnapshotRow] = {}
+    dedup_counts: dict[tuple[str, str, str, str], int] = {}
+    revision_winners: dict[tuple[str, str, str, str, str], tuple[str, str, str, str]] = {}
+
+    for key, course in latest.items():
+        norm_train = course.train_number.strip().upper()
+        has_planned_time = bool(course.planned_arrival or course.planned_departure)
+        if not norm_train or not has_planned_time:
+            dedup_latest[key] = course
+            dedup_counts[key] = counts[key]
+            continue
+
+        rev_key = (
+            course.route_key,
+            course.operating_date,
+            norm_train,
+            course.planned_arrival or "",
+            course.planned_departure or "",
+        )
+        existing_key = revision_winners.get(rev_key)
+        if existing_key is None:
+            revision_winners[rev_key] = key
+            dedup_latest[key] = course
+            dedup_counts[key] = counts[key]
+            continue
+
+        existing_course = dedup_latest[existing_key]
+        merged_count = dedup_counts[existing_key] + counts[key]
+        if course.recency > existing_course.recency:
+            del dedup_latest[existing_key]
+            del dedup_counts[existing_key]
+            revision_winners[rev_key] = key
+            dedup_latest[key] = course
+            dedup_counts[key] = merged_count
+        else:
+            dedup_counts[existing_key] = merged_count
+
+    return dedup_latest, dedup_counts
 
 
 def _aggregate(rows: Sequence[_SnapshotRow], threshold: int) -> Aggregate:

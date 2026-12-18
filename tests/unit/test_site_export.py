@@ -798,3 +798,78 @@ def test_site_export_enriches_stale_station_placeholder_from_schedule_metadata(
     assert train["train_number"] == "IC 33100"
     assert train["train_name"] == "MALINOWSKI"
     assert train["carrier_code"] == "IC"
+
+
+def test_duplicate_train_revisions_at_same_planned_time_are_deduplicated(
+    db: SqliteStorage,
+) -> None:
+    """Two schedule/order revisions of the same train at the same station and planned time
+    must collapse into a single course keeping the latest snapshot and summing snapshot counts.
+    """
+    db.upsert_snapshot(
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="EIC 1612",
+            train_name="LECH (EX02)",
+            carrier_code="IC",
+            station_id="100",
+            station_name="Stacja A",
+            operating_date=DAY,
+            schedule_id="2027",
+            order_id="1001",
+            data_version="dv-1",
+            train_status=TrainStatus.RUNNING,
+            planned_departure="2026-12-17T18:04:00Z",
+            departure_delay_minutes=4,
+            effective_delay_minutes=4,
+            recorded_at="2026-12-17T16:48:00Z",
+        )
+    )
+    db.upsert_snapshot(
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="EIC 1612",
+            train_name="LECH (EX02)",
+            carrier_code="IC",
+            station_id="100",
+            station_name="Stacja A",
+            operating_date=DAY,
+            schedule_id="2027",
+            order_id="1002",
+            data_version="dv-2",
+            train_status=TrainStatus.RUNNING,
+            planned_departure="2026-12-17T18:04:00Z",
+            departure_delay_minutes=12,
+            effective_delay_minutes=12,
+            recorded_at="2026-12-17T17:40:00Z",
+        )
+    )
+    # Different planned time for same train number must remain distinct
+    db.upsert_snapshot(
+        TrainSnapshot(
+            route_key="R-A",
+            train_number="EIC 1612",
+            train_name="LECH (EX02)",
+            carrier_code="IC",
+            station_id="100",
+            station_name="Stacja A",
+            operating_date=DAY,
+            schedule_id="2027",
+            order_id="1003",
+            data_version="dv-2",
+            train_status=TrainStatus.SCHEDULED,
+            planned_departure="2026-12-17T20:04:00Z",
+            departure_delay_minutes=0,
+            effective_delay_minutes=0,
+            recorded_at="2026-12-17T17:40:00Z",
+        )
+    )
+
+    doc = _build(db)
+    assert doc["summary"]["unique_courses"] == 2
+    assert len(doc["trains"]) == 2
+    by_dep = {t["planned_departure"]: t for t in doc["trains"]}
+    assert by_dep["2026-12-17T18:04:00Z"]["delay_minutes"] == 12
+    assert by_dep["2026-12-17T18:04:00Z"]["last_recorded_at"] == "2026-12-17T17:40:00Z"
+    assert by_dep["2026-12-17T18:04:00Z"]["snapshots_count"] == 2
+    assert by_dep["2026-12-17T20:04:00Z"]["snapshots_count"] == 1
