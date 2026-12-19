@@ -6,7 +6,6 @@
   const STALE_DATA_THRESHOLD_HOURS = 30;
   const STALE_DATA_THRESHOLD_MS = STALE_DATA_THRESHOLD_HOURS * 60 * 60 * 1000;
   const ACTIVE_DEPARTURE_GRACE_MS = 5 * 60 * 1000;
-  const UPCOMING_WINDOW_MS = 60 * 60 * 1000;
   const PAGE_STEP = 5;
   const LIVE_TICK_MS = 30 * 1000;
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -316,13 +315,6 @@
     }
   }
 
-  function formatShortTimeMs(ms) {
-    if (!Number.isFinite(ms)) {
-      return "—";
-    }
-    return formatShortTime(new Date(ms).toISOString());
-  }
-
   function getWarsawDateIso(nowMs) {
     const dt = new Date(nowMs);
     try {
@@ -371,38 +363,11 @@
       : pluralizePl(count, "przyjazd", "przyjazdy", "przyjazdów");
   }
 
-  function formatNearestCountLabel(count, mode) {
-    const abs = Math.abs(Math.trunc(count));
-    const word = pluralizeEvent(abs, mode);
-    if (abs === 1) {
-      return `Najbliższy 1 ${word}`;
-    }
-    const mod10 = abs % 10;
-    const mod100 = abs % 100;
-    const adj = mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
-      ? "Najbliższe"
-      : "Najbliższych";
-    return `${adj} ${abs} ${word}`;
-  }
-
-  function formatCardWindowLabel(arrSel, depSel, dayEnded) {
+  function formatCardWindowLabel(arrCount, depCount, dayEnded) {
     if (dayEnded) {
       return "Dzień zakończony: 0 przyj. · 0 odj.";
     }
-    const arrLen = arrSel.events.length;
-    const depLen = depSel.events.length;
-    if (arrLen === 0 && depLen === 0) {
-      return "Do końca dnia: 0 przyj. · 0 odj.";
-    }
-    const tagFor = (sel) => (sel.events.length === 0 ? "" : sel.isSameDayFallback ? "dziś" : "1h");
-    const arrTag = tagFor(arrSel);
-    const depTag = tagFor(depSel);
-    if (arrTag && depTag && arrTag !== depTag) {
-      return `Najbliższe: ${arrLen} przyj. (${arrTag}) · ${depLen} odj. (${depTag})`;
-    }
-    const activeTag = arrTag || depTag;
-    const prefix = activeTag === "dziś" ? "Najbliższe dziś" : "W najbliższej godz.";
-    return `${prefix}: ${arrLen} przyj. · ${depLen} odj.`;
+    return `Do końca dnia: ${arrCount} przyj. · ${depCount} odj.`;
   }
 
   function formatEtaLabel(effectiveMs, nowMs) {
@@ -777,27 +742,11 @@
     return { plannedIso, actualIso, plannedMs, actualMs, effectiveMs, effectiveIso, sortMs };
   }
 
-  function isUpcomingInNextHour(train, mode, nowMs) {
-    if (train.rawStatus === "Completed") {
-      return false;
-    }
-    const { effectiveMs } = eventTimeInfo(train, mode);
-    if (effectiveMs === null) {
-      return false;
-    }
-    return effectiveMs >= nowMs && effectiveMs <= nowMs + UPCOMING_WINDOW_MS;
-  }
-
-  function getStationBoardSelection(doc, routeKey, mode, nowMs) {
+  function getStationBoardEvents(doc, routeKey, mode, nowMs) {
     if (isOperatingDateEnded(doc, nowMs)) {
-      return { events: [], isSameDayFallback: false };
+      return [];
     }
     const stationEvents = getStationEvents(routeKey, mode);
-    const nextHour = stationEvents.filter((train) => isUpcomingInNextHour(train, mode, nowMs));
-    if (nextHour.length > 0) {
-      return { events: nextHour, isSameDayFallback: false };
-    }
-
     const opDate = safeText(doc && doc.operating_date, "");
     const targetDay = /^\d{4}-\d{2}-\d{2}$/.test(opDate) ? opDate : getWarsawDateIso(nowMs);
     const sameDayRemaining = [];
@@ -820,11 +769,7 @@
       }
       return a.train.trainNumber.localeCompare(b.train.trainNumber, "pl", { numeric: true });
     });
-    const fallbackEvents = sameDayRemaining.slice(0, PAGE_STEP).map((entry) => entry.train);
-    return {
-      events: fallbackEvents,
-      isSameDayFallback: fallbackEvents.length > 0,
-    };
+    return sameDayRemaining.map((entry) => entry.train);
   }
 
   /* ---------- Error & stale banners ---------- */
@@ -1321,10 +1266,8 @@
       const routeKey = safeText(route.route_key, "");
       const stationName = safeText(route.station_name, "Stacja");
 
-      const depSel = getStationBoardSelection(doc, routeKey, "departures", nowMs);
-      const arrSel = getStationBoardSelection(doc, routeKey, "arrivals", nowMs);
-      const upcomingDeps = depSel.events;
-      const upcomingArrs = arrSel.events;
+      const upcomingDeps = getStationBoardEvents(doc, routeKey, "departures", nowMs);
+      const upcomingArrs = getStationBoardEvents(doc, routeKey, "arrivals", nowMs);
       const metric = computeStationDepartureMetric(doc, route);
       const depStatus = classifyDepartureMean(metric.meanDelay, metric.activeCount, threshold);
 
@@ -1356,7 +1299,7 @@
 
       const windowStat = document.createElement("span");
       windowStat.className = "station-card__stat station-card__stat--accent";
-      windowStat.textContent = formatCardWindowLabel(arrSel, depSel, dayEnded);
+      windowStat.textContent = formatCardWindowLabel(upcomingArrs.length, upcomingDeps.length, dayEnded);
       statsRow.appendChild(windowStat);
 
       trigger.append(top, statsRow);
@@ -1526,8 +1469,6 @@
     }
 
     const nowMs = Date.now();
-    const horizonMs = nowMs + UPCOMING_WINDOW_MS;
-    const windowText = `${formatShortTimeMs(nowMs)}–${formatShortTimeMs(horizonMs)}`;
     const dayEnded = isOperatingDateEnded(doc, nowMs);
     const threshold = getOnTimeThreshold(doc);
     const stationName = safeText(route.station_name, "Stacja");
@@ -1538,16 +1479,13 @@
       ? `Średnie opóźnienie aktualnych i przyszłych odjazdów: +${metric.meanDelay.toFixed(1)} min (${metric.activeCount} ${pluralizeEvent(metric.activeCount, "departures")})`
       : "Brak aktualnych lub przyszłych odjazdów w bieżącym zrzucie.";
 
-    const depSel = getStationBoardSelection(doc, state.selectedRouteKey, "departures", nowMs);
-    const arrSel = getStationBoardSelection(doc, state.selectedRouteKey, "arrivals", nowMs);
-    const departures = depSel.events;
-    const arrivals = arrSel.events;
+    const departures = getStationBoardEvents(doc, state.selectedRouteKey, "departures", nowMs);
+    const arrivals = getStationBoardEvents(doc, state.selectedRouteKey, "arrivals", nowMs);
     updateTabButtons(departures.length, arrivals.length);
     updateSortHeaders();
 
     const mode = state.stationTab;
-    const activeSel = mode === "departures" ? depSel : arrSel;
-    const rawEvents = activeSel.events;
+    const rawEvents = mode === "departures" ? departures : arrivals;
 
     if (els.stationBoardKicker) {
       if (dayEnded) {
@@ -1570,12 +1508,9 @@
       } else if (rawEvents.length === 0) {
         els.stationWindowPill.textContent =
           `Brak pozostałych ${pluralizeEvent(0, mode)} do końca dnia`;
-      } else if (activeSel.isSameDayFallback) {
-        els.stationWindowPill.textContent =
-          `${formatNearestCountLabel(rawEvents.length, mode)} do końca dnia`;
       } else {
         els.stationWindowPill.textContent =
-          `Okno ${windowText} · ${rawEvents.length} ${pluralizeEvent(rawEvents.length, mode)}`;
+          `Do końca dnia · ${rawEvents.length} ${pluralizeEvent(rawEvents.length, mode)}`;
       }
     }
     const queryNorm = normalizeSearch(state.searchQuery);
