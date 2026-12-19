@@ -9,23 +9,23 @@
     content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';"
   >
   <title>Tablica opóźnień kolejowych — niezależny monitor</title>
-  <link rel="stylesheet" href="./styles.css?v=20261219-2">
-  <script src="./app.js?v=20261219-2" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=20261219-3">
+  <script src="./app.js?v=20261219-3" defer></script>
 </head>
 <body>
-  <div id="top-banner" class="status-strip" data-mode="demo" role="region" aria-label="Status danych monitora">
+  <div id="top-banner" class="status-strip" data-mode="static" role="region" aria-label="Status danych monitora">
     <div class="container status-strip__inner">
       <div class="status-strip__left">
-        <span id="mode-badge" class="led-badge led-badge--demo">ŁADOWANIE…</span>
+        <span id="mode-badge" class="led-badge led-badge--static">ŁADOWANIE…</span>
         <span id="mode-note" class="status-strip__note">Oczekiwanie na plik stats.json…</span>
       </div>
       <div class="status-strip__right">
         <span class="meta-cell">
-          <span class="meta-cell__label">DZIEŃ OPERACYJNY</span>
+          <span class="meta-cell__label">DATA DANYCH</span>
           <strong id="operating-date" class="meta-cell__value">—</strong>
         </span>
         <span class="meta-cell">
-          <span class="meta-cell__label">AKTUALIZACJA</span>
+          <span class="meta-cell__label">STAN NA</span>
           <strong id="updated-at" class="meta-cell__value">—</strong>
         </span>
         <button id="reload-btn" class="btn btn--board" type="button">
@@ -39,7 +39,7 @@
   <header class="board-hero">
     <div class="container board-hero__grid">
       <div class="board-hero__info">
-        <p class="board-kicker">TABLICA MONITORA KOLEJOWEGO · PUBLIKACJA DZIENNA</p>
+        <p class="board-kicker">TABLICA MONITORA KOLEJOWEGO · DANE STATYCZNE</p>
         <h1 class="board-title">Monitor opóźnień kolejowych</h1>
 
         <div class="scope-box" aria-label="Monitorowany rejon">

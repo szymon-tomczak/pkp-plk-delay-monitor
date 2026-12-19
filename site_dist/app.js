@@ -7,7 +7,7 @@
   const STALE_DATA_THRESHOLD_MS = STALE_DATA_THRESHOLD_HOURS * 60 * 60 * 1000;
   const ACTIVE_DEPARTURE_GRACE_MS = 5 * 60 * 1000;
   const PAGE_STEP = 5;
-  const LIVE_TICK_MS = 30 * 1000;
+  const BOARD_REFRESH_MS = 30 * 1000;
   const SVG_NS = "http://www.w3.org/2000/svg";
   const DEFAULT_MONITORED_SCOPE =
     "Małopolska, Podkarpacie (w tym kierunek Kraków–Krosno z odcinkiem ZKA do Zagórza) " +
@@ -402,7 +402,7 @@
       return `nieobsługiwana wersja schematu (${safeText(doc.schema_version)}); oczekiwano ${SUPPORTED_SCHEMA_VERSION}`;
     }
     if (typeof doc.demo_mode !== "boolean") {
-      return "brak pola demo_mode (true/false) — nie można ustalić trybu DEMO / LIVE";
+      return "brak pola demo_mode (true/false) — nie można ustalić trybu danych";
     }
     if (!doc.summary || typeof doc.summary !== "object") {
       return "brak sekcji summary";
@@ -801,11 +801,12 @@
 
   function renderStaleWarning(doc) {
     const raw = safeText(doc.generated_at_utc, "");
+    const opDate = safeText(doc.operating_date, "nieznanej daty");
     const generatedMs = raw ? Date.parse(raw) : Number.NaN;
     if (!Number.isFinite(generatedMs)) {
       setBannerText(
         [els.staleBanner, els.stationStaleBanner],
-        "Uwaga: dane są nieaktualne lub brak poprawnego znacznika czasu (generated_at_utc)."
+        `Uwaga: zrzut statyczny (data danych: ${opDate}) nie zawiera poprawnego znacznika czasu (generated_at_utc).`
       );
       return;
     }
@@ -815,8 +816,8 @@
       const ageHours = Math.floor(ageMs / (60 * 60 * 1000));
       setBannerText(
         [els.staleBanner, els.stationStaleBanner],
-        `Uwaga: dane są nieaktualne — ostatnia aktualizacja była ${ageHours} godz. temu ` +
-          `(ponad ${STALE_DATA_THRESHOLD_HOURS} godz., wygenerowano: ${formatTimestamp(raw)}).`
+        `Dane archiwalne (zrzut statyczny z dnia ${opDate}): ostatni zapis wykonano ${formatTimestamp(raw)} ` +
+          `(${ageHours} godz. temu). Strona nie jest aktualizowana na żywo.`
       );
       return;
     }
@@ -828,15 +829,17 @@
 
   function renderTopBar(doc) {
     const isDemo = doc.demo_mode === true;
+    const opDate = safeText(doc.operating_date, "brak daty");
+    const updatedLabel = formatTimestamp(doc.generated_at_utc);
     if (els.topBanner) {
-      els.topBanner.dataset.mode = isDemo ? "demo" : "live";
+      els.topBanner.dataset.mode = isDemo ? "demo" : "static";
     }
-    els.modeBadge.className = isDemo ? "led-badge led-badge--demo" : "led-badge led-badge--live";
-    els.modeBadge.textContent = isDemo ? "TRYB DEMO" : "TRYB LIVE";
+    els.modeBadge.className = isDemo ? "led-badge led-badge--demo" : "led-badge led-badge--static";
+    els.modeBadge.textContent = isDemo ? "TRYB DEMO" : "DANE STATYCZNE";
     els.modeNote.textContent = isDemo
-      ? "Dane demonstracyjne z lokalnej bazy testowej (bez zapytań do żywego API)."
-      : "Dane z lokalnej bazy LIVE (monitorowane stacje PKP PLK).";
-    els.updatedAt.textContent = formatTimestamp(doc.generated_at_utc);
+      ? `Dane demonstracyjne (zrzut statyczny z dnia ${opDate}, bez zapytań do żywego API).`
+      : `Zrzut statyczny danych PKP PLK z dnia ${opDate} (stan na ${updatedLabel} · bez aktualizacji na żywo).`;
+    els.updatedAt.textContent = updatedLabel;
     els.updatedAt.title = safeText(doc.generated_at_utc);
     els.operatingDate.textContent = safeText(doc.operating_date);
     els.schemaInfo.textContent = `schema v${safeText(doc.schema_version)}`;
@@ -2114,7 +2117,7 @@
     if (state.selectedRouteKey) {
       renderStationBoard();
     }
-  }, LIVE_TICK_MS);
+  }, BOARD_REFRESH_MS);
 
   void loadStats();
 })();

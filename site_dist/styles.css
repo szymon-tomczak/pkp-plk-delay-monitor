@@ -99,8 +99,8 @@ code {
   border-bottom: 3px solid var(--amber);
 }
 
-.status-strip[data-mode="live"] {
-  border-bottom-color: var(--green);
+.status-strip[data-mode="static"] {
+  border-bottom-color: var(--blue);
 }
 
 .status-strip[data-mode="error"] {
@@ -157,10 +157,10 @@ code {
   border-color: var(--amber);
 }
 
-.led-badge--live {
+.led-badge--static {
   color: #05080d;
-  background: var(--green-bright);
-  border-color: var(--green-bright);
+  background: var(--blue);
+  border-color: var(--blue);
 }
 
 .led-badge--error {
