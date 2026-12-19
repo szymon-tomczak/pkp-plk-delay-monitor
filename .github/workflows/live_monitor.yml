@@ -1,10 +1,8 @@
 name: Live Monitor & Pages Publish
 
 on:
-  schedule:
-    # Runs every 30 minutes at off-peak minutes (48 runs/day * ~3 API calls = ~145 calls/day,
-    # ~6 calls/h; safely below PKP PLK limits of 90/h and 900/day).
-    - cron: "11,41 * * * *"
+  # Automatic GitHub Actions `schedule` trigger intentionally removed due to
+  # multi-hour free-tier cron delays; trigger manually via Actions or externally.
   workflow_dispatch:
     inputs:
       force_publish:
