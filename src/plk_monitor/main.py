@@ -500,7 +500,7 @@ class PollerService:
         )
 
     async def maybe_run_daily_report(self, *, now_utc: datetime | None = None) -> bool:
-        """Generate daily artifacts when 23:15 Europe/Warsaw is reached and not yet run today."""
+        """Generate daily artifacts once schedule_time is reached and not yet run today."""
         if self._report_generator is None:
             return False
         current_utc = _ensure_utc(now_utc if now_utc is not None else self._now_fn())

@@ -273,7 +273,7 @@ class Settings(BaseSettings):
 
     # Daily stats
     DAILY_STATS_OUTPUT_DIR: Path = Path("./output/daily_stats")
-    DAILY_STATS_SCHEDULE_TIME: str = "23:15"
+    DAILY_STATS_SCHEDULE_TIME: str = "10:00"
     DAILY_ON_TIME_THRESHOLD_MINUTES: int = Field(default=5, ge=0, le=120)
 
     # Tracked routes from config.yaml

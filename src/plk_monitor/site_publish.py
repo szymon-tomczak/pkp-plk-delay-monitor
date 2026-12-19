@@ -12,7 +12,7 @@ Hard safety guarantees:
   and pushes a clean single-commit snapshot to ``refs/heads/<branch>``.
 - Never imports or calls the PKP PLK API client and never reads ``.env``.
 
-Intended for daily publication after 23:15 (after ``plk_monitor.site_export``):
+Intended for daily publication at the configured schedule time (after ``plk_monitor.site_export``):
     python -m plk_monitor.site_export
     python -m plk_monitor.site_publish
 """

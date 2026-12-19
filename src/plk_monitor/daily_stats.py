@@ -1,4 +1,4 @@
-"""Daily punctuality aggregator (23:15 Europe/Warsaw) and JSON summary generator."""
+"""Daily punctuality aggregator (scheduled via config.yaml) and JSON summary generator."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def is_daily_report_due(
     """Return local operating_date (YYYY-MM-DD) if daily report is due now, else None.
 
     Supports catching up a missed yesterday report during early-morning hours
-    ``00:00 .. catchup_cutoff_hour`` when the process was down across 23:15.
+    ``00:00 .. catchup_cutoff_hour`` when the process was down across ``schedule_time``.
     """
     local_dt = _ensure_utc(now_utc).astimezone(ZoneInfo(timezone_name))
     today = local_dt.date()

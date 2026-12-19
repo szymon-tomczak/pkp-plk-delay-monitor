@@ -34,7 +34,7 @@ alerts:
 
 daily_report:
   output_dir: "./output/daily_stats"
-  schedule_time: "23:15"
+  schedule_time: "10:00"
   on_time_threshold_minutes: 5
 
 tracked_routes:

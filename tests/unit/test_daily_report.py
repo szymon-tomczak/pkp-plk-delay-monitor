@@ -270,6 +270,68 @@ def test_is_daily_report_due_europe_warsaw_schedule() -> None:
     )
 
 
+def test_is_daily_report_due_10am_warsaw_cet_and_cest() -> None:
+    # Winter (CET = UTC+1): 08:59 UTC == 09:59 Warsaw (not due), 09:00 UTC == 10:00 (due)
+    assert (
+        is_daily_report_due(
+            datetime(2026, 12, 19, 8, 59, tzinfo=UTC),
+            timezone_name="Europe/Warsaw",
+            schedule_time="10:00",
+            last_generated_date="2026-12-18",
+        )
+        is None
+    )
+    assert (
+        is_daily_report_due(
+            datetime(2026, 12, 19, 9, 0, tzinfo=UTC),
+            timezone_name="Europe/Warsaw",
+            schedule_time="10:00",
+            last_generated_date="2026-12-18",
+        )
+        == "2026-12-19"
+    )
+    assert (
+        is_daily_report_due(
+            datetime(2026, 12, 19, 13, 10, tzinfo=UTC),
+            timezone_name="Europe/Warsaw",
+            schedule_time="10:00",
+            last_generated_date="2026-12-19",
+        )
+        is None
+    )
+
+    # Summer (CEST = UTC+2): 07:59 UTC == 09:59 Warsaw (not due), 08:00 UTC == 10:00 (due)
+    assert (
+        is_daily_report_due(
+            datetime(2026, 7, 15, 7, 59, tzinfo=UTC),
+            timezone_name="Europe/Warsaw",
+            schedule_time="10:00",
+            last_generated_date="2026-07-14",
+        )
+        is None
+    )
+    assert (
+        is_daily_report_due(
+            datetime(2026, 7, 15, 8, 0, tzinfo=UTC),
+            timezone_name="Europe/Warsaw",
+            schedule_time="10:00",
+            last_generated_date="2026-07-14",
+        )
+        == "2026-07-15"
+    )
+
+    # Fresh DB (None) at 01:30 Warsaw must not emit empty yesterday report
+    assert (
+        is_daily_report_due(
+            datetime(2026, 12, 19, 0, 30, tzinfo=UTC),
+            timezone_name="Europe/Warsaw",
+            schedule_time="10:00",
+            last_generated_date=None,
+        )
+        is None
+    )
+
+
 async def test_daily_report_generator_creates_json_only(
     tmp_path: Path,
     temp_db: SqliteStorage,

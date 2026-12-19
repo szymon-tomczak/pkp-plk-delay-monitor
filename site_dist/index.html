@@ -9,8 +9,8 @@
     content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';"
   >
   <title>Tablica opóźnień kolejowych — niezależny monitor</title>
-  <link rel="stylesheet" href="./styles.css?v=20261218-2">
-  <script src="./app.js?v=20261218-2" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=20261219-1">
+  <script src="./app.js?v=20261219-1" defer></script>
 </head>
 <body>
   <div id="top-banner" class="status-strip" data-mode="demo" role="region" aria-label="Status danych monitora">
@@ -159,10 +159,10 @@
     <section aria-labelledby="board-heading" class="board-panel board-panel--departures section">
       <div class="board-panel__head">
         <div>
-          <span class="panel-kicker">TABLICE STACYJNE · NAJBLIŻSZA GODZINA</span>
+          <span class="panel-kicker">TABLICE STACYJNE · NAJBLIŻSZE POŁĄCZENIA</span>
           <h2 id="board-heading">Monitorowane stacje</h2>
           <p class="board-panel__sub">
-            Wybierz stację poniżej, aby przejść do jej dedykowanej tablicy przyjazdów i odjazdów (najbliższa godzina lub pozostałe do końca dnia).
+            Wybierz stację poniżej, aby przejść do jej dedykowanej tablicy przyjazdów i odjazdów (w najbliższej godzinie lub do 5 najbliższych do końca dnia).
           </p>
         </div>
       </div>
@@ -219,13 +219,13 @@
       <button id="station-back-btn" class="btn btn--board" type="button">
         ← Wszystkie stacje
       </button>
-      <span id="station-window-pill" class="board-tag board-tag--accent">Najbliższa godzina</span>
+      <span id="station-window-pill" class="board-tag board-tag--accent">Najbliższe połączenia</span>
     </div>
 
     <div id="station-board-panel" class="board-panel board-panel--station-page" data-tab="departures">
       <div class="station-board__head station-board__head--page">
         <div>
-          <span class="panel-kicker">TABLICA STACYJNA · NAJBLIŻSZA GODZINA</span>
+          <span id="station-board-kicker" class="panel-kicker">TABLICA STACYJNA · NAJBLIŻSZE POŁĄCZENIA</span>
           <h1 id="selected-station-name" class="station-view__title">—</h1>
           <p id="selected-station-meta" class="station-board__meta">—</p>
         </div>

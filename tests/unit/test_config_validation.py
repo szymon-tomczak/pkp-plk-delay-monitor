@@ -226,3 +226,11 @@ def test_default_database_url_separates_demo_and_live(
     assert demo_settings.DATABASE_URL == "sqlite:///./data/monitor_demo.db"
     assert live_settings.DATABASE_URL != demo_settings.DATABASE_URL
     assert explicit_settings.DATABASE_URL == "sqlite:///./data/custom.db"
+
+
+def test_default_daily_schedule_time_is_10am(project_root: Path) -> None:
+    cfg = load_settings(
+        cli_overrides={"CONFIG_FILE": project_root / "config.yaml", "DEMO_MODE": True},
+        env_file=None,
+    )
+    assert cfg.DAILY_STATS_SCHEDULE_TIME == "10:00"

@@ -2,9 +2,9 @@ name: Live Monitor & Pages Publish
 
 on:
   schedule:
-    # Runs every 30 minutes (48 runs/day * ~3 API calls = ~145 calls/day, ~6 calls/h;
-    # safely below PKP PLK limits of 90/h and 900/day).
-    - cron: "*/30 * * * *"
+    # Runs every 30 minutes at off-peak minutes (48 runs/day * ~3 API calls = ~145 calls/day,
+    # ~6 calls/h; safely below PKP PLK limits of 90/h and 900/day).
+    - cron: "11,41 * * * *"
   workflow_dispatch:
     inputs:
       force_publish:
@@ -64,21 +64,25 @@ jobs:
           mkdir -p data
           python -m plk_monitor --once
 
-      - name: Decide whether daily publication (>= 23:15 Europe/Warsaw) is due
+      - name: Decide whether daily publication (schedule_time from config.yaml) is due
         id: publish_check
         env:
           FORCE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.force_publish || 'false' }}
         run: |
           python - <<'PY'
           import os
-          from datetime import datetime, timedelta
+          from datetime import UTC, datetime
           from pathlib import Path
           from zoneinfo import ZoneInfo
 
+          from plk_monitor.config import load_settings
+          from plk_monitor.daily_stats import is_daily_report_due
           from plk_monitor.storage import SqliteStorage
 
-          tz = ZoneInfo("Europe/Warsaw")
-          now_pl = datetime.now(tz=tz)
+          settings = load_settings()
+          tz = ZoneInfo(settings.TIMEZONE)
+          now_utc = datetime.now(tz=UTC)
+          now_pl = now_utc.astimezone(tz)
           today = now_pl.date()
           force = os.environ.get("FORCE_PUBLISH", "false").lower() == "true"
 
@@ -92,24 +96,37 @@ jobs:
               finally:
                   storage.close()
 
+          scheduled_due = is_daily_report_due(
+              now_utc,
+              timezone_name=settings.TIMEZONE,
+              schedule_time=settings.DAILY_STATS_SCHEDULE_TIME,
+              last_generated_date=last_published,
+          )
+
           should_publish = False
+          should_record = False
           target_date = today.isoformat()
 
           if force:
               should_publish = True
-          elif (now_pl.hour > 23 or (now_pl.hour == 23 and now_pl.minute >= 15)) and last_published != today.isoformat():
-              should_publish = True
               target_date = today.isoformat()
-          elif now_pl.hour < 2:
-              yesterday = (today - timedelta(days=1)).isoformat()
-              if last_published != yesterday:
-                  should_publish = True
-                  target_date = yesterday
+              should_record = scheduled_due == target_date
+          elif scheduled_due is not None:
+              should_publish = True
+              target_date = scheduled_due
+              should_record = True
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"should_publish={'true' if should_publish else 'false'}\n")
+              fh.write(f"should_record={'true' if should_record else 'false'}\n")
               fh.write(f"target_date={target_date}\n")
-          print(f"Warsaw time: {now_pl.isoformat()} | last_published={last_published} | should_publish={should_publish} | target_date={target_date}")
+          print(
+              f"Local time ({settings.TIMEZONE}): {now_pl.isoformat()} | "
+              f"schedule_time={settings.DAILY_STATS_SCHEDULE_TIME} | "
+              f"last_published={last_published} | scheduled_due={scheduled_due} | "
+              f"force={force} | should_publish={should_publish} | "
+              f"should_record={should_record} | target_date={target_date}"
+          )
           PY
 
       - name: Export LIVE stats.json (0 API calls)
@@ -131,7 +148,7 @@ jobs:
           python -m plk_monitor.site_publish
 
       - name: Record last_site_publish_date in LIVE SQLite
-        if: steps.publish_check.outputs.should_publish == 'true'
+        if: steps.publish_check.outputs.should_record == 'true'
         env:
           TARGET_DATE: ${{ steps.publish_check.outputs.target_date }}
         run: |

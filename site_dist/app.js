@@ -187,6 +187,7 @@
     stationsGrid: $("stations-grid"),
     stationBackBtn: $("station-back-btn"),
     stationWindowPill: $("station-window-pill"),
+    stationBoardKicker: $("station-board-kicker"),
     stationBoardPanel: $("station-board-panel"),
     selectedStationName: $("selected-station-name"),
     selectedStationMeta: $("selected-station-meta"),
@@ -368,6 +369,40 @@
     return mode === "departures"
       ? pluralizePl(count, "odjazd", "odjazdy", "odjazdów")
       : pluralizePl(count, "przyjazd", "przyjazdy", "przyjazdów");
+  }
+
+  function formatNearestCountLabel(count, mode) {
+    const abs = Math.abs(Math.trunc(count));
+    const word = pluralizeEvent(abs, mode);
+    if (abs === 1) {
+      return `Najbliższy 1 ${word}`;
+    }
+    const mod10 = abs % 10;
+    const mod100 = abs % 100;
+    const adj = mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
+      ? "Najbliższe"
+      : "Najbliższych";
+    return `${adj} ${abs} ${word}`;
+  }
+
+  function formatCardWindowLabel(arrSel, depSel, dayEnded) {
+    if (dayEnded) {
+      return "Dzień zakończony: 0 przyj. · 0 odj.";
+    }
+    const arrLen = arrSel.events.length;
+    const depLen = depSel.events.length;
+    if (arrLen === 0 && depLen === 0) {
+      return "Do końca dnia: 0 przyj. · 0 odj.";
+    }
+    const tagFor = (sel) => (sel.events.length === 0 ? "" : sel.isSameDayFallback ? "dziś" : "1h");
+    const arrTag = tagFor(arrSel);
+    const depTag = tagFor(depSel);
+    if (arrTag && depTag && arrTag !== depTag) {
+      return `Najbliższe: ${arrLen} przyj. (${arrTag}) · ${depLen} odj. (${depTag})`;
+    }
+    const activeTag = arrTag || depTag;
+    const prefix = activeTag === "dziś" ? "Najbliższe dziś" : "W najbliższej godz.";
+    return `${prefix}: ${arrLen} przyj. · ${depLen} odj.`;
   }
 
   function formatEtaLabel(effectiveMs, nowMs) {
@@ -751,15 +786,6 @@
       return false;
     }
     return effectiveMs >= nowMs && effectiveMs <= nowMs + UPCOMING_WINDOW_MS;
-  }
-
-  function getUpcomingStationEvents(doc, routeKey, mode, nowMs) {
-    if (isOperatingDateEnded(doc, nowMs)) {
-      return [];
-    }
-    return getStationEvents(routeKey, mode).filter((train) =>
-      isUpcomingInNextHour(train, mode, nowMs)
-    );
   }
 
   function getStationBoardSelection(doc, routeKey, mode, nowMs) {
@@ -1280,6 +1306,7 @@
 
   function renderStationsGrid(doc) {
     const nowMs = Date.now();
+    const dayEnded = isOperatingDateEnded(doc, nowMs);
     const threshold = getOnTimeThreshold(doc);
     const routes = Array.isArray(doc.routes) ? doc.routes : [];
     const frag = document.createDocumentFragment();
@@ -1329,11 +1356,7 @@
 
       const windowStat = document.createElement("span");
       windowStat.className = "station-card__stat station-card__stat--accent";
-      const windowPrefix = (depSel.isSameDayFallback || arrSel.isSameDayFallback)
-        ? "Najbliższe dziś"
-        : "Najbliższa godzina";
-      windowStat.textContent =
-        `${windowPrefix}: ${upcomingArrs.length} przyj. · ${upcomingDeps.length} odj.`;
+      windowStat.textContent = formatCardWindowLabel(arrSel, depSel, dayEnded);
       statsRow.appendChild(windowStat);
 
       trigger.append(top, statsRow);
@@ -1526,10 +1549,34 @@
     const activeSel = mode === "departures" ? depSel : arrSel;
     const rawEvents = activeSel.events;
 
+    if (els.stationBoardKicker) {
+      if (dayEnded) {
+        els.stationBoardKicker.textContent = "TABLICA STACYJNA · DZIEŃ ZAKOŃCZONY";
+      } else if (rawEvents.length === 0) {
+        els.stationBoardKicker.textContent = mode === "departures"
+          ? "TABLICA STACYJNA · BRAK POZOSTAŁYCH ODJAZDÓW"
+          : "TABLICA STACYJNA · BRAK POZOSTAŁYCH PRZYJAZDÓW";
+      } else {
+        els.stationBoardKicker.textContent = mode === "departures"
+          ? "TABLICA STACYJNA · NAJBLIŻSZE ODJAZDY"
+          : "TABLICA STACYJNA · NAJBLIŻSZE PRZYJAZDY";
+      }
+    }
+
     if (els.stationWindowPill) {
-      els.stationWindowPill.textContent = activeSel.isSameDayFallback
-        ? `Brak w najbliższej godz. · najbliższe do końca dnia (${rawEvents.length})`
-        : `Najbliższa godzina: ${windowText}`;
+      if (dayEnded) {
+        els.stationWindowPill.textContent =
+          `Dzień operacyjny ${safeText(doc.operating_date)} zakończony`;
+      } else if (rawEvents.length === 0) {
+        els.stationWindowPill.textContent =
+          `Brak pozostałych ${pluralizeEvent(0, mode)} do końca dnia`;
+      } else if (activeSel.isSameDayFallback) {
+        els.stationWindowPill.textContent =
+          `${formatNearestCountLabel(rawEvents.length, mode)} do końca dnia`;
+      } else {
+        els.stationWindowPill.textContent =
+          `Okno ${windowText} · ${rawEvents.length} ${pluralizeEvent(rawEvents.length, mode)}`;
+      }
     }
     const queryNorm = normalizeSearch(state.searchQuery);
 

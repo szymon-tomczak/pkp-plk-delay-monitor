@@ -1,6 +1,6 @@
 # PKP PLK Train Delay & Punctuality Monitor — MVP Technical Architecture & Specification
 
-> **Document Status:** Implemented MVP Architecture & Technical Reference (`18` `src/plk_monitor/` modules, `15`-module `tests/` suite with `179` tests, `fixtures/`, `site_dist/` static board, Docker manifests, `ci.yml` & `live_monitor.yml`; live PKP PLK API v1 & `/swagger/v1/swagger.json` verified — see [`STATUS.md`](./STATUS.md)).
+> **Document Status:** Implemented MVP Architecture & Technical Reference (`18` `src/plk_monitor/` modules, `15`-module `tests/` suite with `181` tests, `fixtures/`, `site_dist/` static board, Docker manifests, `ci.yml` & `live_monitor.yml`; live PKP PLK API v1 & `/swagger/v1/swagger.json` verified — see [`STATUS.md`](./STATUS.md)).
 > **Runtime Stack:** Python `>= 3.11` (`Dockerfile` uses `python:3.12-slim`) + SQLite (`WAL` mode) for local MVP, with PostgreSQL-compatible migration notes.
 > **Integrity & Grounding:** PKP PLK API endpoints, auth headers, rate-limit tiers, query parameters, and delta/timezone behaviors cite the official documentation ([Swagger UI](https://pdp-api.plk-sa.pl/swagger/index.html), [Scalar UI](https://pdp-api.plk-sa.pl/scalar/v1)) and were cross-checked against live `/swagger/v1/swagger.json` and authenticated API v1 responses (`/data-version`, `/operations`, `/operations/statistics`, `/schedules`, `/dictionaries/stations`, `/dictionaries/carriers`). Unverified or environment-dependent behaviors (live `429`/`410` headers, optional `trainNumber`/`carrierCode` fallback) remain isolated behind `TrainDataProvider` and explicitly marked **Abstract / Placeholder Contracts**.
 
@@ -58,11 +58,11 @@ pkp_plk_delay_monitor/
 │       ├── storage.py                          # SQLite WAL repository (7 tables) & PostgreSQL-ready StorageProtocol
 │       ├── alerts.py                           # Delay/cancellation threshold evaluator, persistent cooldown, webhook dispatch
 │       ├── ssrf.py                             # SSRF URL/DNS guard, private IP rejection, IP pinning + SNI hostname
-│       ├── daily_stats.py                      # 23:15 Europe/Warsaw aggregator writing daily stats.json locally
+│       ├── daily_stats.py                      # Scheduled aggregator (10:00 Europe/Warsaw) writing daily stats.json locally
 │       ├── web.py                              # FastAPI /status (cache/DB only) & /health endpoints, safe error handler
 │       ├── site_export.py                      # Read-only SQLite -> site_dist/stats.json exporter (0 API calls)
 │       └── site_publish.py                     # Strict 4-file gh-pages publisher (isolated temp commit, blocks main/master)
-└── tests/                                      # 15-module offline deterministic test matrix (161 tests, pytest + respx)
+└── tests/                                      # 15-module offline deterministic test matrix (181 tests, pytest + respx)
     ├── conftest.py                             # Temp SQLite DB, frozen UTC/Europe/Warsaw clocks, respx fixtures
     ├── unit/
     │   ├── test_rate_limiter.py                # 90/h & 900/day caps, retry reserve, restart persistence
@@ -74,7 +74,7 @@ pkp_plk_delay_monitor/
     │   ├── test_config_validation.py           # Precedence rules, fail-fast exit 2 on missing key, regex/bounds checks
     │   ├── test_ssrf_guard.py                  # Webhook HTTPS-only, private/loopback/metadata IP rejection
     │   ├── test_api_contract.py                # DataVersionResponse, nested/shortened /operations, /schedules, OperationStatisticsDto
-    │   ├── test_daily_report.py                # Punctuality math, 23:15 schedule, stats.json-only output
+    │   ├── test_daily_report.py                # Punctuality math, 10:00/23:15 schedule, stats.json-only output
     │   ├── test_site_export.py                 # Unique-course deduplication, 5m threshold, mode=ro, zero-network, CLI --demo
     │   └── test_site_publish.py                # 4-file allowlist, .env/*.db/subdir blocks, protected branch block, --dry-run
     └── integration/
@@ -91,7 +91,7 @@ pkp_plk_delay_monitor/
 | `src/plk_monitor/main.py`, `__main__.py`, `http_client.py`, `quota.py`, `scheduler.py`, `cache.py`, `storage.py`, `alerts.py`, `daily_stats.py`, `web.py`, `config.yaml` | Single-poller `httpx` client, SQLite `quota_ledger`, adaptive scheduler, `InMemoryTTLCache` (`stale-if-error`), 7-table SQLite WAL DDL, alerts, FastAPI `/status` & `/health`, daily `stats.json` generator |
 | `src/plk_monitor/site_export.py`, `site_publish.py`, `site_dist/*` | Read-only SQLite -> `stats.json` unique-course exporter, static dark station board UI (clickable SVG map, dedicated `?station=&tab=` station view with `Przyjazdy` left / `Odjazdy` right, next-hour window with nearest-5 same-day fallback, +5 pagination), strict 4-file `gh-pages` publisher |
 | `src/plk_monitor/config.py`, `logging_config.py`, `ssrf.py`, `.env.example`, `.gitignore`, `.gitleaks.toml` | Fail-fast `SecretStr` validation (exit `2`), `RedactingFilter` + exception/CRLF console guard, TLS `>= 1.2`, input regex/range checks, SSRF DNS filter & IP/port pinning, `gitleaks` CI rules |
-| `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `.github/workflows/*`, `fixtures/*`, `tests/**` | Non-root `UID 10001` container (`127.0.0.1:8000`, `demo`/`live` profiles), CI & serverless LIVE automation, 9 anonymized fixtures, 15-module `pytest`/`respx` suite (`174` tests) |
+| `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `.github/workflows/*`, `fixtures/*`, `tests/**` | Non-root `UID 10001` container (`127.0.0.1:8000`, `demo`/`live` profiles), CI & serverless LIVE automation, 9 anonymized fixtures, 15-module `pytest`/`respx` suite (`181` tests) |
 
 ---
 
@@ -114,7 +114,7 @@ flowchart TD
     C -->|Read Only: last_updated + stale| W["FastAPI /status & /health<br/>Zero Upstream API Calls"]
     DB2 -->|Evaluate Threshold| A["Alert Engine<br/>Delay >= 15m or Cancelled<br/>sent_alerts 60m Cooldown"]
     A -->|Emit Once/Cooldown| OUT1["Console / HTTPS SSRF-Guarded Webhook"]
-    DB2 -->|23:15 Europe/Warsaw or CLI| D["DailyReportGenerator<br/>Local SQLite + Optional 1 Stats Call"]
+    DB2 -->|10:00 Europe/Warsaw or CLI| D["DailyReportGenerator<br/>Local SQLite + Optional 1 Stats Call"]
     D --> OUT2["output/daily_stats/YYYY-MM-DD/stats.json"]
     DB2 -->|Read-Only Export 0 API calls| EXP["site_export.py<br/>site_dist/stats.json"]
     EXP -->|4-File Allowlist| PUB["site_publish.py -> gh-pages<br/>Dark Station Board UI"]
@@ -132,7 +132,7 @@ flowchart TD
 6. **Downstream Consumers**:
    - `/status` and `/health` **never** trigger upstream PKP PLK API calls. `/status` serves from cache (`stale: false` if age `<= 60s`, or `stale: true` with original `last_updated` via `stale-if-error` when upstream fails or quota is exhausted; `503` only on empty cold-start cache).
    - `AlertEngine` checks `effective_delay_minutes >= ALERT_DELAY_THRESHOLD_MINUTES` (`15`) or `CANCELLED` status, verifies no active cooldown row exists via `sent_alerts.cooldown_until > now_utc` (indexed by `idx_sent_alerts_cooldown`, avoiding fixed bucket-boundary gaps), and persists deduplication state in `sent_alerts` (`ALERT_COOLDOWN_MINUTES=60`).
-   - `DailyReportGenerator` runs at `23:15 Europe/Warsaw` (or via `--generate-daily-report`) and writes `./output/daily_stats/YYYY-MM-DD/stats.json`.
+   - `DailyReportGenerator` runs at `10:00 Europe/Warsaw` (configurable via `config.yaml`) or via `--generate-daily-report` and writes `./output/daily_stats/YYYY-MM-DD/stats.json`.
    - `site_export.py` opens local SQLite read-only (`0` API calls) to generate `site_dist/stats.json` (deduplicated per unique course per operating day), and `site_publish.py` pushes only the 4 allowlisted static files to `gh-pages`.
 
 ---
@@ -209,7 +209,7 @@ class TrainDataProvider(Protocol):
 **Daily Effective Budget Partition (`900 req/day` Total):**
 1. **`736 req/day`** — Base scheduled poll ticks (`640` peak + `96` idle).
 2. **`119 req/day`** — Conditional delta fetches (`GET /api/v1/operations?since=...`) triggered when `dataVersion` changes in Two-Call mode.
-3. **`1 req/day`** — Optional daily network statistics enrichment (`GET /api/v1/operations/statistics` at `23:15 Europe/Warsaw`; skipped if budget low).
+3. **`1 req/day`** — Optional daily network statistics enrichment (`GET /api/v1/operations/statistics` at `10:00 Europe/Warsaw`; skipped if budget low).
 4. **`44 req/day`** — **Reserved Retry Pool** (`priority=RETRY` only; at `MAX_RETRIES=2`, covers up to `22` full two-retry failure bursts/day).
 - **Daily Sum Check**: `736 + 119 + 1 + 44 = 900 req/day <= 900` effective cap (`< 1,000` hard cap).
 - **Peak Hour Worst-Case Check**: `40` peak ticks in Two-Call mode (every tick detects a change) = `40 * 2 = 80 req/hour`, plus `10` hourly retry buffer = `80 + 10 = 90 req/hour <= 90` effective hourly cap.
@@ -236,7 +236,7 @@ class TrainDataProvider(Protocol):
   - MVP uses `InMemoryTTLCache` (`CACHE_TTL_SECONDS=60`, monotonic clock), which requires a **single-worker runtime invariant (`uvicorn --workers 1`, `--no-server-header`, `log_config=None`)** so multiple worker processes do not duplicate the Single Poller or split cache state; `RedisCache` can be swapped in via `CacheProtocol` without modifying `/status` or `scheduler.py`.
   - **`stale-if-error` & `/status` / `/health`**: If `age > 60s` and upstream fails (`429`/`5xx`/timeout) or quota is exhausted, `GET /status` returns `200 OK` with `stale: true`, `data_status: "stale-if-error"`, and the preserved `last_updated` UTC timestamp (`503 Service Unavailable` only on empty cold-start cache), triggering **0** upstream calls. Query params are validated (`route_id` `\A[A-Za-z0-9_-]{1,32}\Z` via `AfterValidator`, `limit=50` `1..200`, `offset=0` `0..10000`; invalid input returns `422`, valid unknown `route_id` returns `200` with `routes: []` when cache is initialized). `GET /health` runs `SELECT 1` (`200` or `503`); `API_DOCS_ENABLED=false` disables `/docs`, `/redoc`, and `/openapi.json` (`docs_url=None, redoc_url=None, openapi_url=None`).
 - **Daily JSON Summary Generator (`daily_stats.py`)**:
-  - Runs daily at `DAILY_STATS_SCHEDULE_TIME="23:15"` (`TIMEZONE=Europe/Warsaw`) or on-demand via `--generate-daily-report`.
+  - Runs daily at `DAILY_STATS_SCHEDULE_TIME="10:00"` (`TIMEZONE=Europe/Warsaw`) or on-demand via `--generate-daily-report`.
   - Aggregates `delay_snapshots` for the local `operating_date` (on-time defined as `effective_delay_minutes <= 5`, configurable) with optional 1-call `/operations/statistics` enrichment.
   - Writes `stats.json` atomically to `DAILY_STATS_OUTPUT_DIR/YYYY-MM-DD/stats.json` (`./output/daily_stats/YYYY-MM-DD/stats.json`).
 - **Static Web Exporter, Dark Station Board & Safe `gh-pages` Publisher (`site_export.py`, `site_dist/`, `site_publish.py`)**:
@@ -443,7 +443,7 @@ If `cursor.rowcount == 0` for either window (or a non-retry call would leave few
 | `RETRY_AFTER_MAX_SECONDS` | `int` (`60..3600`) | `900` | No | Upper clamp for untrusted `Retry-After` headers |
 | `PEAK_WINDOW_START_HOUR` | `int` (`0..23`) | `6` | No | Local `TIMEZONE` hour peak starts (inclusive) |
 | `PEAK_WINDOW_END_HOUR` | `int` (`0..23`, `!= START`) | `22` | No | Local `TIMEZONE` hour peak ends (exclusive -> `16h` peak) |
-| `TIMEZONE` | `str` (valid IANA `ZoneInfo`) | `Europe/Warsaw` | No | Peak/idle schedule, `operating_date`, and `23:15` report TZ |
+| `TIMEZONE` | `str` (valid IANA `ZoneInfo`) | `Europe/Warsaw` | No | Peak/idle schedule, `operating_date`, and daily report TZ |
 | `QUOTA_TIMEZONE` | `str` (valid IANA `ZoneInfo`; `UTC` strongly recommended) | `UTC` | No | Window key & pacing-reset timezone for `quota_ledger` (`YYYY-MM-DDTHHZ` or `YYYY-MM-DDTHH±HH:MM` hour; `YYYY-MM-DD` day) |
 | `ALERT_DELAY_THRESHOLD_MINUTES` | `int` (`1..720`) | `15` | No | Delay threshold (or cancellation) triggering alert |
 | `ALERT_COOLDOWN_MINUTES` | `int` (`5..1440`) | `60` | No | Persisted deduplication cooldown per route/day/alert_type |
@@ -456,7 +456,7 @@ If `cursor.rowcount == 0` for either window (or a non-retry call would leave few
 | `API_PORT` | `int` (`1024..65535`) | `8000` | No | FastAPI/Uvicorn port (run with `--workers 1` for Single Poller + `InMemoryTTLCache`) |
 | `API_DOCS_ENABLED` | `bool` | `false` | No | Exposes `/docs` & `/openapi.json` only when `true` |
 | `DAILY_STATS_OUTPUT_DIR` | `Path` | `./output/daily_stats` | No | Output root for `YYYY-MM-DD/stats.json` |
-| `DAILY_STATS_SCHEDULE_TIME` | `str` (`\A([01][0-9]\|2[0-3]):[0-5][0-9]\Z`, `re.ASCII` + `re.fullmatch`) | `23:15` | No | Daily summary generation time in `TIMEZONE` |
+| `DAILY_STATS_SCHEDULE_TIME` | `str` (`\A([01][0-9]\|2[0-3]):[0-5][0-9]\Z`, `re.ASCII` + `re.fullmatch`) | `10:00` | No | Daily summary generation time in `TIMEZONE` |
 
 ### 4.3 Concrete `.env.example` Template
 
@@ -505,7 +505,7 @@ API_DOCS_ENABLED=false
 
 # === Daily Summary Output ===
 DAILY_STATS_OUTPUT_DIR=./output/daily_stats
-DAILY_STATS_SCHEDULE_TIME=23:15
+DAILY_STATS_SCHEDULE_TIME=10:00
 ```
 
 ### 4.4 Concrete `config.yaml` Specification
@@ -547,7 +547,7 @@ alerts:
 
 daily_report:
   output_dir: "./output/daily_stats"
-  schedule_time: "23:15"
+  schedule_time: "10:00"
   on_time_threshold_minutes: 5
 
 tracked_routes:
@@ -640,7 +640,7 @@ tracked_routes:
 
 Running `python -m plk_monitor --demo --once --generate-daily-report` (or `docker compose --profile demo up --build`) activates `MockPlkApiClient` while executing the **real** `DualWindowBudgeter`, `AdaptiveScheduler`, `InMemoryTTLCache`, SQLite repository, `AlertEngine`, FastAPI endpoints, and `DailyReportGenerator` without any API key.
 
-### 5.3 15-Module Offline Test Matrix (`pytest` + `respx`, 179 Tests)
+### 5.3 15-Module Offline Test Matrix (`pytest` + `respx`, 181 Tests)
 
 1. `tests/unit/test_rate_limiter.py` (`5` tests) — `90/h` & `900/day` enforcement, retry reserve isolation, pre-send counting, restart persistence.
 2. `tests/unit/test_scheduler.py` (`4` tests) — `90s` peak (`06:00–21:59`) / `300s` idle (`22:00–05:59`), `Europe/Warsaw` DST, `736` base ticks, Two-Call <-> Single-Call switch & dynamic pacing.
@@ -648,10 +648,10 @@ Running `python -m plk_monitor --demo --once --generate-daily-report` (or `docke
 4. `tests/unit/test_cache_stale.py` (`3` tests) — `CACHE_TTL_SECONDS=60` freshness, `stale-if-error` preserving `last_updated`, cold-start unavailable state.
 5. `tests/unit/test_alert_dedup.py` (`6` tests) — `delay >= 15` & cancellation triggers, `ALERT_COOLDOWN_MINUTES=60` persisted per course across restarts.
 6. `tests/unit/test_security_redaction.py` (`3` tests) — `RedactingFilter` on `X-API-Key`, `Authorization`, `Ocp-Apim-Subscription-Key`, `Cookie`, `?api_key=`, exception & CRLF sanitization; TLS `>= 1.2` & zero `verify=False` AST check.
-7. `tests/unit/test_config_validation.py` (`14` tests) — CLI > Env > YAML > Defaults precedence, `DEMO_MODE=false` + blank/placeholder key exit `2`, regex/bounds errors, separate demo/live DB defaults.
+7. `tests/unit/test_config_validation.py` (`15` tests) — CLI > Env > YAML > Defaults precedence, `DEMO_MODE=false` + blank/placeholder key exit `2`, regex/bounds errors, separate demo/live DB defaults, default `10:00` daily schedule.
 8. `tests/unit/test_ssrf_guard.py` (`66` tests) — Rejects `http://`, embedded credentials, `127.0.0.1`, `10.0.0.0/8`, `169.254.169.254`, `::1`, `::ffff:127.0.0.1`, non-global IPs, `\`, non-`443` ports, and redirects; verifies IP pinning + `sni_hostname`.
 9. `tests/unit/test_api_contract.py` (`8` tests) — `DataVersionResponse` (`.NET` 7-digit fractional timestamp, bare string, `X-Data-Version` header), nested & shortened `/operations` DTOs, `/schedules` (`origin_station`/`destination_station`), `OperationStatisticsDto`, `MockPlkApiClient`.
-10. `tests/unit/test_daily_report.py` (`5` tests) — Punctuality math (unique-course dedup, excluding `Scheduled`), `23:15 Europe/Warsaw` due check + `00:00–02:00` catch-up, `stats.json`-only output.
+10. `tests/unit/test_daily_report.py` (`6` tests) — Punctuality math (unique-course dedup, excluding `Scheduled`), `10:00`/`23:15 Europe/Warsaw` due checks (CET/CEST) + `00:00–02:00` catch-up, `stats.json`-only output.
 11. `tests/unit/test_site_export.py` (`24` tests) — Unique-course & revision deduplication, stripping synthetic timestamps on terminal stops, `schedule_metadata` enrichment + route endpoints, `5m` threshold, cancelled/early handling, empty DB (`null`), `14`-day history window, read-only SQLite + zero-network socket guard, `network_stats`, CLI `--demo`.
 12. `tests/unit/test_site_publish.py` (`20` tests) — Strict 4-file allowlist, top-level JSON key validation, blocks `.env`/`*.db`/`config.yaml`/logs/subdirs/symlinks/empty files/invalid JSON, blocks `main`/`master` and `-`-prefixed URLs, `--dry-run`.
 13. `tests/integration/test_poller_e2e.py` (`5` tests) — Full poller + budgeter + SQLite + cache under `429` burst, `5xx` fallback, `91st`/`901st` quota exhaustion (0 HTTP calls), incomplete pagination cursor safety, `prune_old_records`, multi-train course persistence, and restart recovery.
@@ -680,9 +680,9 @@ Running `python -m plk_monitor --demo --once --generate-daily-report` (or `docke
 
 1. **Continuous Server / Docker (`python -m plk_monitor` or `docker compose --profile demo|live up -d`)**:
    - Runs a single-worker FastAPI/Uvicorn server (`--workers 1`, `--no-server-header`) with `PollerService.run_forever()` in the background (`90s` peak / `300s` idle, adaptive churn & pacing guards).
-   - Serves `/health` and `/status` strictly from `InMemoryTTLCache` + SQLite, fires `AlertEngine` console/webhook alerts, and writes `./output/daily_stats/YYYY-MM-DD/stats.json` at `23:15 Europe/Warsaw`.
+   - Serves `/health` and `/status` strictly from `InMemoryTTLCache` + SQLite, fires `AlertEngine` console/webhook alerts, and writes `./output/daily_stats/YYYY-MM-DD/stats.json` at `10:00 Europe/Warsaw`.
 2. **Serverless GitHub Actions + GitHub Pages (`.github/workflows/live_monitor.yml`)**:
-   - Runs `python -m plk_monitor --once` on `schedule` (`*/30 * * * *`) or `workflow_dispatch`, using `secrets.PLK_API_KEY` and persisting `data/monitor_live.db` via `actions/cache` (with `PRAGMA wal_checkpoint(TRUNCATE)`).
-   - Once per day after `23:15 Europe/Warsaw` (or immediately when `force_publish=true`), runs `python -m plk_monitor.site_export` (`0` API calls) and `python -m plk_monitor.site_publish` to update the 4 static files on `gh-pages`, recording `last_site_publish_date` in `poller_state`.
+   - Runs `python -m plk_monitor --once` on `schedule` (`11,41 * * * *`) or `workflow_dispatch`, using `secrets.PLK_API_KEY` and persisting `data/monitor_live.db` via `actions/cache` (with `PRAGMA wal_checkpoint(TRUNCATE)`).
+   - Once per day at `10:00 Europe/Warsaw` (read from `config.yaml` via `is_daily_report_due`; or immediately when `force_publish=true`, without suppressing a pending scheduled publish), runs `python -m plk_monitor.site_export` (`0` API calls) and `python -m plk_monitor.site_publish` to update the 4 static files on `gh-pages`, recording `last_site_publish_date` in `poller_state` only when the scheduled date matches `target_date`.
 3. **CI Quality & Security Pipeline (`.github/workflows/ci.yml`)**:
-   - On pushes and pull requests to `main`, runs `ruff check .`, `ruff format --check .`, `mypy src/`, `pytest -v` (`179` tests), `gitleaks/gitleaks-action@v2`, and `docker build -t plk-monitor:ci .`.
+   - On pushes and pull requests to `main`, runs `ruff check .`, `ruff format --check .`, `mypy src/`, `pytest -v` (`181` tests), `gitleaks/gitleaks-action@v2`, and `docker build -t plk-monitor:ci .`.
