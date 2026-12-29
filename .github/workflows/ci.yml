@@ -51,10 +51,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Docker image (if Dockerfile present)
-        run: |
-          if [ -f Dockerfile ]; then
-            docker build -t plk-monitor:ci .
-          else
-            echo "Dockerfile not yet present; skipping Docker build check."
-          fi
+      - name: Build Docker image
+        run: docker build -t plk-monitor:ci .

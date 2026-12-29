@@ -27,7 +27,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     API_PORT=8000 \
     CONFIG_FILE=/app/config.yaml \
     FIXTURES_DIR=/app/fixtures \
-    DATABASE_URL=sqlite:////app/data/monitor.db \
+    DATABASE_URL=sqlite:////app/data/monitor_live.db \
     DAILY_STATS_OUTPUT_DIR=/app/output/daily_stats
 
 WORKDIR /app

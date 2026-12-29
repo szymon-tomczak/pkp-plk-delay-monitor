@@ -39,9 +39,6 @@ target-version = "py311"
 line-length = 100
 src = ["src", "tests"]
 
-[tool.ruff.format]
-exclude = ["BLUEPRINT.md", "README.md"]
-
 [tool.ruff.lint]
 select = [
     "E",

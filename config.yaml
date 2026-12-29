@@ -44,6 +44,7 @@ tracked_routes:
   # and the Warszawa Zachodnia hub.
   # Actual train numbers, train names, and carrier codes are populated per course from
   # /api/v1/schedules + /api/v1/operations and stored per (route_id, operating_date, data_version, schedule_id, order_id).
+  # Note: train_number is a legacy fallback label retained for schema compatibility (station names without diacritics).
   - route_id: "ST-80416"
     train_number: "Krakow Glowny"
     station_id: "80416"               # Verified: Kraków Główny

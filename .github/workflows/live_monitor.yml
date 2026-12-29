@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       force_publish:
-        description: "Wygeneruj stats.json (LIVE) i opublikuj od razu na gh-pages"
+        description: "Generate LIVE stats.json and publish immediately to gh-pages"
         type: boolean
         default: true
 
