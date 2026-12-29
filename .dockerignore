@@ -19,5 +19,5 @@ logs/
 *.sqlite
 *.sqlite3
 tests/
-BLUEPRINT.md
-STATUS.md
+docs/
+AGENTS.md

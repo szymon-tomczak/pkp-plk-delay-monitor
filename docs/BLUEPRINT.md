@@ -24,9 +24,12 @@ pkp_plk_delay_monitor/
 ├── pyproject.toml                              # Python >=3.11 metadata, deps, ruff, mypy, pytest settings
 ├── Dockerfile                                  # Multi-stage python:3.12-slim, non-root UID 10001, HEALTHCHECK
 ├── docker-compose.yml                          # Read-only rootfs, cap_drop ALL, demo/live profiles, named volumes
-├── README.md                                   # Repository overview & quickstart navigation
-├── BLUEPRINT.md                                # This 6-section technical architecture & specification
-├── STATUS.md                                   # Live implementation, gate & CI verification checklist
+├── README.md                                   # Concise repository overview & quickstart
+├── AGENTS.md                                   # Repository guidelines for coding agents
+├── LICENSE                                     # MIT License
+├── docs/
+│   ├── BLUEPRINT.md                            # This 6-section technical architecture & specification
+│   └── STATUS.md                               # Live implementation, gate & CI verification checklist
 ├── fixtures/                                   # 9 anonymized JSON fixtures for keyless --demo & offline tests
 │   ├── data_version_v1.json                    # Initial GET /api/v1/data-version payload
 │   ├── data_version_v2.json                    # Bumped dataVersion GUID triggering conditional delta fetch
@@ -189,6 +192,8 @@ class TrainDataProvider(Protocol):
         stations: list[str],
         carriers_include: list[str] | None = None,
     ) -> list[ScheduleTrainMeta]: ...
+
+
 # Implementations: LivePlkApiClient (httpx) and MockPlkApiClient (fixtures/ for --demo)
 ```
 
@@ -308,7 +313,7 @@ CREATE INDEX IF NOT EXISTS idx_delay_snapshots_recorded_at
 CREATE INDEX IF NOT EXISTS idx_delay_snapshots_date_course
     ON delay_snapshots (operating_date, route_id, schedule_id, order_id);
 
--- 3. Cached train numbers, names, and carrier codes from /api/v1/schedules
+-- 3. Cached train numbers, names, carrier codes, and route endpoints from /api/v1/schedules
 CREATE TABLE IF NOT EXISTS schedule_metadata (
     schedule_id         TEXT NOT NULL,
     order_id            TEXT NOT NULL,
@@ -316,6 +321,8 @@ CREATE TABLE IF NOT EXISTS schedule_metadata (
     train_name          TEXT,
     carrier_code        TEXT,
     commercial_category TEXT,
+    origin_station      TEXT,
+    destination_station TEXT,
     updated_at          TEXT NOT NULL,
     PRIMARY KEY (schedule_id, order_id)
 );
@@ -334,11 +341,12 @@ CREATE TABLE IF NOT EXISTS daily_network_stats (
     updated_at              TEXT NOT NULL
 );
 
--- 5. Deduplicated alert log with persisted cooldown (survives restarts)
+-- 5. Deduplicated alert log with persisted per-course cooldown (survives restarts)
 CREATE TABLE IF NOT EXISTS sent_alerts (
     id                      INTEGER PRIMARY KEY AUTOINCREMENT,
     route_id                INTEGER NOT NULL REFERENCES tracked_routes(id) ON DELETE CASCADE,
     operating_date          TEXT NOT NULL,         -- YYYY-MM-DD
+    course_key              TEXT NOT NULL DEFAULT '', -- Per-course isolation key (schedule_id:order_id or train_number)
     alert_type              TEXT NOT NULL CHECK (alert_type IN ('delay', 'cancellation')),
     dedup_key               TEXT NOT NULL UNIQUE,  -- Belt-and-suspenders guard; AlertEngine checks cooldown_until > now_utc first
     threshold_minutes       INTEGER NOT NULL,
@@ -349,9 +357,9 @@ CREATE TABLE IF NOT EXISTS sent_alerts (
     sent_at                 TEXT NOT NULL
 );
 
--- Primary cooldown check in AlertEngine: SELECT 1 FROM sent_alerts WHERE route_id=? AND operating_date=? AND alert_type=? AND cooldown_until > :now_utc LIMIT 1
+-- Primary cooldown check in AlertEngine: SELECT 1 FROM sent_alerts WHERE route_id=? AND operating_date=? AND course_key=? AND alert_type=? AND cooldown_until > :now_utc LIMIT 1
 CREATE INDEX IF NOT EXISTS idx_sent_alerts_cooldown
-    ON sent_alerts (route_id, operating_date, alert_type, cooldown_until DESC);
+    ON sent_alerts (route_id, operating_date, course_key, alert_type, cooldown_until DESC);
 
 -- 6. Persisted dual-window quota counters (hour & day tracked simultaneously across restarts)
 CREATE TABLE IF NOT EXISTS quota_ledger (
@@ -446,7 +454,7 @@ If `cursor.rowcount == 0` for either window (or a non-retry call would leave few
 | `TIMEZONE` | `str` (valid IANA `ZoneInfo`) | `Europe/Warsaw` | No | Peak/idle schedule, `operating_date`, and daily report TZ |
 | `QUOTA_TIMEZONE` | `str` (valid IANA `ZoneInfo`; `UTC` strongly recommended) | `UTC` | No | Window key & pacing-reset timezone for `quota_ledger` (`YYYY-MM-DDTHHZ` or `YYYY-MM-DDTHH±HH:MM` hour; `YYYY-MM-DD` day) |
 | `ALERT_DELAY_THRESHOLD_MINUTES` | `int` (`1..720`) | `15` | No | Delay threshold (or cancellation) triggering alert |
-| `ALERT_COOLDOWN_MINUTES` | `int` (`5..1440`) | `60` | No | Persisted deduplication cooldown per route/day/alert_type |
+| `ALERT_COOLDOWN_MINUTES` | `int` (`5..1440`) | `60` | No | Persisted deduplication cooldown per route/day/course (`course_key`)/alert_type |
 | `ALERT_WEBHOOK_URL` | `SecretStr \| None` (`""`/whitespace normalized to `None`; else `https://` + SSRF check) | `""` | No | Optional JSON webhook; console logging always active |
 | `FIXTURES_DIR` | `Path` (must exist if `DEMO_MODE=true`) | `./fixtures` | No | Directory holding the 9 anonymized JSON fixtures |
 | `DATABASE_URL` | `str` (`sqlite:///...` or `postgresql+psycopg://...`) | `sqlite:///./data/monitor_demo.db` (`monitor_live.db` when `DEMO_MODE=false`) | No | Persistence store (WAL enabled for SQLite; separate demo/live defaults) |
@@ -458,128 +466,15 @@ If `cursor.rowcount == 0` for either window (or a non-retry call would leave few
 | `DAILY_STATS_OUTPUT_DIR` | `Path` | `./output/daily_stats` | No | Output root for `YYYY-MM-DD/stats.json` |
 | `DAILY_STATS_SCHEDULE_TIME` | `str` (`\A([01][0-9]\|2[0-3]):[0-5][0-9]\Z`, `re.ASCII` + `re.fullmatch`) | `10:00` | No | Daily summary generation time in `TIMEZONE` |
 
-### 4.3 Concrete `.env.example` Template
+### 4.3 Template Reference (`.env.example`)
 
-```dotenv
-# === Mode & Config ===
-DEMO_MODE=true
-CONFIG_FILE=./config.yaml
-FIXTURES_DIR=./fixtures
+See [`../.env.example`](../.env.example) for the complete, canonical environment variable template (kept in one place to avoid documentation drift). All secrets (`PLK_API_KEY`, `ALERT_WEBHOOK_URL`) are blank by default.
 
-# === PKP PLK API (Required only when DEMO_MODE=false) ===
-PLK_API_BASE_URL=https://pdp-api.plk-sa.pl/api/v1
-PLK_API_KEY=
-PLK_API_AUTH_HEADER=X-API-Key
+### 4.4 Runtime Configuration Reference (`config.yaml`)
 
-# === Dual-Window Quota & Polling ===
-PLK_RATE_LIMIT_PER_HOUR=100
-PLK_RATE_LIMIT_PER_DAY=1000
-PLK_SAFETY_MARGIN_PERCENT=10
-QUOTA_TIMEZONE=UTC
-PEAK_WINDOW_START_HOUR=6
-PEAK_WINDOW_END_HOUR=22
-TIMEZONE=Europe/Warsaw
-POLL_INTERVAL_PEAK_SECONDS=90
-POLL_INTERVAL_IDLE_SECONDS=300
-CACHE_TTL_SECONDS=60
-
-# === HTTP Resilience ===
-HTTP_CONNECT_TIMEOUT_SECONDS=5.0
-HTTP_READ_TIMEOUT_SECONDS=10.0
-MAX_RETRIES=2
-RETRY_BACKOFF_BASE_SECONDS=2.0
-RETRY_BACKOFF_CAP_SECONDS=60.0
-RETRY_AFTER_MAX_SECONDS=900
-
-# === Alerts, Storage, Logging & HTTP API ===
-ALERT_DELAY_THRESHOLD_MINUTES=15
-ALERT_COOLDOWN_MINUTES=60
-ALERT_WEBHOOK_URL=
-# Separate SQLite files are used by default: monitor_demo.db (DEMO) vs monitor_live.db (LIVE)
-DATABASE_URL=sqlite:///./data/monitor_demo.db
-LOG_LEVEL=INFO
-LOG_FORMAT=json
-API_HOST=127.0.0.1
-API_PORT=8000
-API_DOCS_ENABLED=false
-
-# === Daily Summary Output ===
-DAILY_STATS_OUTPUT_DIR=./output/daily_stats
-DAILY_STATS_SCHEDULE_TIME=10:00
-```
-
-### 4.4 Concrete `config.yaml` Specification
-
-```yaml
-app:
-  timezone: "Europe/Warsaw"
-  quota_timezone: "UTC"
-  demo_mode: false
-  fixtures_dir: "./fixtures"
-
-plk_api:
-  base_url: "https://pdp-api.plk-sa.pl/api/v1"
-  auth_header: "X-API-Key"
-  rate_limit_per_hour: 100
-  rate_limit_per_day: 1000
-  safety_margin_percent: 10
-  connect_timeout_seconds: 5.0
-  read_timeout_seconds: 10.0
-  max_retries: 2
-  retry_backoff_base_seconds: 2.0
-  retry_backoff_cap_seconds: 60.0
-  retry_after_max_seconds: 900
-
-polling:
-  peak_window_start_hour: 6
-  peak_window_end_hour: 22
-  peak_interval_seconds: 90
-  idle_interval_seconds: 300
-  cache_ttl_seconds: 60
-  churn_switch_threshold: 0.50
-  delta_reserve_floor: 15
-  retry_reserve_daily: 44
-
-alerts:
-  delay_threshold_minutes: 15
-  cooldown_minutes: 60
-  alert_on_cancellation: true
-
-daily_report:
-  output_dir: "./output/daily_stats"
-  schedule_time: "10:00"
-  on_time_threshold_minutes: 5
-
-tracked_routes:
-  # All station_id values below are verified against live GET /api/v1/dictionaries/stations.
-  # carrier_code is omitted intentionally so /api/v1/operations returns ALL carriers
-  # (IC, PR/POLREGIO, KMŁ, KM, SKM, etc.) across Małopolska, Podkarpacie (Kraków–Krosno),
-  # and the Warszawa Zachodnia hub.
-  - route_id: "ST-80416"
-    train_number: "Krakow Glowny"
-    station_id: "80416"               # Verified: Kraków Główny
-    station_name: "Kraków Główny"
-  - route_id: "ST-80630"
-    train_number: "Tarnow"
-    station_id: "80630"               # Verified: Tarnów
-    station_name: "Tarnów"
-  - route_id: "ST-83410"
-    train_number: "Jaslo"
-    station_id: "83410"               # Verified: Jasło
-    station_name: "Jasło"
-  - route_id: "ST-83501"
-    train_number: "Krosno"
-    station_id: "83501"               # Verified: Krosno
-    station_name: "Krosno"
-  - route_id: "ST-82669"
-    train_number: "Rzeszow Glowny"
-    station_id: "82669"               # Verified: Rzeszów Główny
-    station_name: "Rzeszów Główny"
-  - route_id: "ST-33506"
-    train_number: "Warszawa Zachodnia"
-    station_id: "33506"               # Verified: Warszawa Zachodnia
-    station_name: "Warszawa Zachodnia"
-```
+See [`../config.yaml`](../config.yaml) for the canonical YAML configuration defining:
+- `app`, `plk_api`, `polling`, `alerts`, and `daily_report` defaults (matching the table above),
+- `tracked_routes`: 6 live-verified stations (`80416` Kraków Główny, `80630` Tarnów, `83410` Jasło, `83501` Krosno, `82669` Rzeszów Główny, `33506` Warszawa Zachodnia) with `carrier_code` omitted to monitor all carriers. Note that `tracked_routes[].train_number` is a legacy fallback label retained for schema compatibility.
 
 ---
 
@@ -613,7 +508,7 @@ tracked_routes:
    - `/health` executes `SELECT 1` and returns `200` (`status: "ok"|"degraded"`) or `503` (`{"status": "unhealthy", "db": "error"}`).
    - `API_DOCS_ENABLED=false` disables `/docs`, `/redoc`, and `/openapi.json` (`docs_url=None, redoc_url=None, openapi_url=None`); FastAPI/Uvicorn MUST run with `--workers 1`, `--no-server-header`, and `log_config=None` (or explicit `RedactingFilter` on `uvicorn*` loggers).
 7. **CI/CD Secret Scanning**:
-   - `.gitleaks.toml` extends default Gitleaks rules (`[extend] useDefault = true`) with a RE2-compatible, key-anchored custom `[[rules]]` (`id = "pkp-plk-api-key"`, `secretGroup = 1`, `keywords = ["x-api-key", "plk_api_key", "ocp-apim-subscription-key", "authorization", "api_key", "api-key", "apikey"]`), `[rules.allowlist]` for documented placeholders (`your_api_key_here`, `changeme`, `replace_me`, `example`), global `[allowlist]` paths (`^\.env\.example$`, `^BLUEPRINT\.md$`, `^tests/`), and line-level allowlist for `route_key` identifiers in `site_dist/stats.json`. It runs in `.github/workflows/ci.yml` (`fetch-depth: 0`, `gitleaks/gitleaks-action@v2`) alongside `lint-type-test` and `docker-build-check`.
+   - `.gitleaks.toml` extends default Gitleaks rules (`[extend] useDefault = true`) with a RE2-compatible, key-anchored custom `[[rules]]` (`id = "pkp-plk-api-key"`, `secretGroup = 1`, `keywords = ["x-api-key", "plk_api_key", "ocp-apim-subscription-key", "authorization", "api_key", "api-key", "apikey"]`), `[rules.allowlist]` for documented placeholders (`your_api_key_here`, `changeme`, `replace_me`, `example`), global `[allowlist]` paths (`^\.env\.example$`, `^docs/BLUEPRINT\.md$`, `^tests/`), and line-level allowlist for `route_key` identifiers in `site_dist/stats.json`. It runs in `.github/workflows/ci.yml` (`fetch-depth: 0`, `gitleaks/gitleaks-action@v2`) alongside `lint-type-test` and `docker-build-check`.
 8. **Non-Root Read-Only Container (`Dockerfile` & `docker-compose.yml`)**:
    - `Dockerfile` (`python:3.12-slim` multi-stage): creates `10001:10001` (`--no-create-home`, `/usr/sbin/nologin`), explicitly runs `mkdir -p /app/data /app/output && chown -R 10001:10001 /app/data /app/output` **before** `USER 10001:10001` (so Docker initializes empty named volumes with `10001:10001` ownership), sets `ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TMPDIR=/tmp`, defines `HEALTHCHECK` via stdlib `urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3)` (no `curl` package needed), and launches `uvicorn` with `--workers 1 --no-server-header`.
    - `docker-compose.yml`: enforces `read_only: true`, `cap_drop: ["ALL"]`, `security_opt: ["no-new-privileges:true"]`, `tmpfs: ["/tmp:noexec,nosuid,nodev,size=64m"]`, named volumes `plk_data:/app/data` (SQLite `monitor_demo.db`/`monitor_live.db`, `-wal`, `-shm`) and `plk_output:/app/output` (daily `stats.json`), Docker env overrides (`API_HOST=0.0.0.0`, `DAILY_STATS_OUTPUT_DIR=/app/output/daily_stats`, `CONFIG_FILE=/app/config.yaml`, `FIXTURES_DIR=/app/fixtures`, `TMPDIR=/tmp`), and `demo` / `live` profiles.

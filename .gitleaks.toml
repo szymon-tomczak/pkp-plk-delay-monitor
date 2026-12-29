@@ -27,7 +27,7 @@ regexes = [
 description = "Allow placeholder values in docs, example env, offline tests, and non-secret route_key fields"
 paths = [
     '''^\.env\.example$''',
-    '''^BLUEPRINT\.md$''',
+    '''^docs/BLUEPRINT\.md$''',
     '''^tests/''',
 ]
 regexTarget = "line"
