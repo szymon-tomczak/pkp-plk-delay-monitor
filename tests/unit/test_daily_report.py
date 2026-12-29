@@ -1,4 +1,4 @@
-"""Unit tests for DailyReportGenerator (23:15 Europe/Warsaw, JSON summary)."""
+"""Unit tests for DailyReportGenerator (10:00 default Europe/Warsaw, JSON summary)."""
 
 from __future__ import annotations
 
